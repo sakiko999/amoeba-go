@@ -55,6 +55,7 @@ type Status struct {
 type Service struct {
 	profile string
 	logf    func(string, ...any)
+	lock    *profileLock
 
 	mu    sync.Mutex
 	cmd   *exec.Cmd
@@ -211,12 +212,20 @@ func (s *Service) startLocked() error {
 	if err := os.MkdirAll(s.profile, 0o755); err != nil {
 		return err
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	lock, err := acquireProfileLock(ctx, s.profile)
+	if err != nil {
+		return fmt.Errorf("锁定 %s 载具 profile 失败: %w", s.profile, err)
+	}
 	cmd, err := s.childCommand()
 	if err != nil {
+		lock.release()
 		return err
 	}
 	stdin, stdinW, err := os.Pipe()
 	if err != nil {
+		lock.release()
 		return err
 	}
 	cmd.Stdin = stdin
@@ -226,6 +235,7 @@ func (s *Service) startLocked() error {
 	// 残留的 DevToolsActivePort 是上次进程的端口;先删掉,waitPort 只认新进程写出的文件。
 	_ = os.Remove(filepath.Join(s.profile, "EBWebView", "DevToolsActivePort"))
 	if err := cmd.Start(); err != nil {
+		lock.release()
 		_ = stdin.Close()
 		_ = stdinW.Close()
 		return fmt.Errorf("启动载具子进程失败: %w", err)
@@ -238,20 +248,23 @@ func (s *Service) startLocked() error {
 
 	done := make(chan struct{})
 	s.cmd, s.stdin, s.done, s.job = cmd, stdinW, done, job
+	s.lock = lock
 	go func() {
 		_ = cmd.Wait()
 		close(done)
 	}()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
 	port, err := s.waitPort(ctx)
 	if err != nil {
+		s.lock.release()
+		s.lock = nil
 		_ = s.stopLocked()
 		return err
 	}
 	wsURL, err := waitBrowserWS(ctx, port)
 	if err != nil {
+		s.lock.release()
+		s.lock = nil
 		_ = s.stopLocked()
 		return err
 	}
@@ -301,6 +314,10 @@ func (s *Service) stopLocked() error {
 	}
 	// job 关闭时内核回收整棵 WebView2 子树;正常退出时也同样兜底。
 	s.job.close()
+	if s.lock != nil {
+		s.lock.release()
+		s.lock = nil
+	}
 	s.cmd, s.stdin, s.done, s.port, s.wsURL, s.job = nil, nil, nil, 0, "", nil
 	return nil
 }

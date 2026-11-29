@@ -8,6 +8,7 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -214,7 +215,7 @@ func (p *Pool) Acquire(ctx context.Context, profile string) (*Lease, error) {
 			if inst != nil {
 				_ = inst.stopCarrier()
 			}
-			return nil, fmt.Errorf("browser: 启动 %s 载具失败: %w", profile, err)
+			return nil, startupError(profile, err)
 		}
 		e.inst = inst
 		e.starting = false
@@ -222,6 +223,13 @@ func (p *Pool) Acquire(ctx context.Context, profile string) (*Lease, error) {
 		p.mu.Unlock()
 		return &Lease{pool: p, profile: profile, inst: inst}, nil
 	}
+}
+
+func startupError(profile string, err error) error {
+	if errors.Is(err, errProfileLocked) {
+		return fmt.Errorf("browser: %s 载具 profile 被占用: 请退出使用同一登录态的另一个宿主后重试", profile)
+	}
+	return fmt.Errorf("browser: 启动 %s 载具失败: %w", profile, err)
 }
 
 // waitLocked 让当前 Acquire 在同 profile 忙时排队;返回后调用方必须重试。
