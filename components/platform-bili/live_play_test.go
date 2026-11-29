@@ -109,3 +109,19 @@ func TestParseLiveStreamsOrdering(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveLivePlayNonZeroCodeAndHeaders(t *testing.T) {
+	c := newLiveClient(t, `{"code":19002003,"message":"房间未开播"}`)
+	if _, err := c.resolveLivePlay(context.Background(), "22637261", platform.ResolveInfo{}); err == nil {
+		t.Fatal("expected error for non-zero bilibili live code")
+	}
+
+	cOK := newLiveClient(t, livePlayBody)
+	streams, err := cOK.resolveLivePlay(context.Background(), "22637261", platform.ResolveInfo{})
+	if err != nil || len(streams) == 0 {
+		t.Fatalf("unexpected err=%v streams=%+v", err, streams)
+	}
+	if streams[0].Headers["referer"] == "" || streams[0].Headers["user-agent"] == "" {
+		t.Errorf("expected non-empty referer/user-agent headers, got %+v", streams[0].Headers)
+	}
+}

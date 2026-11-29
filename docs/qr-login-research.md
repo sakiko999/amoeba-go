@@ -73,7 +73,7 @@
 
 ### B站与豆瓣
 
-- B站:`SocialSisterYi/bilibili-API-collect` 的二维码登录文档;项目已在
+- B站:当前社区活跃维护参考 `dart_simple_live` / `biliup` / `yt-dlp`(原 `SocialSisterYi/bilibili-API-collect` 仓库已归档);项目已在
   `components/platform-bili/login.go` 实现。
 - 豆瓣:`xijin285/MoviePilot-Plugins` 的 `douban_qr.py`、`tripodxu/film-sort` 的
   `worker/douban.ts`;项目已在 `components/platform-douban/login_http.go` 实现。

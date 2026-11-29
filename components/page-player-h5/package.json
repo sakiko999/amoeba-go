@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "H5 播放器页：移植 @amoeba/player（hls.js/dash.js/flv.js），媒体请求经宿主 fetch 插件（无 CORS，带 Referer/UA）。",
+  "description": "H5 播放器页：移植 @amoeba/player（hls.js/dash.js/mpegts.js），媒体请求经宿主 fetch 插件（无 CORS，带 Referer/UA）。",
   "scripts": {
     "build": "vite build",
     "pack": "bun run scripts/pack.ts"
@@ -11,8 +11,8 @@
   "dependencies": {
     "@mygo-plugins/fetch": "0.9.0",
     "dashjs": "^5.2.0",
-    "flv.js": "^1.6.2",
     "hls.js": "^1.6.15",
+    "mpegts.js": "^1.8.0",
     "mygo-runtime": "0.9.0",
     "radix-ui": "^1.8.1"
   },

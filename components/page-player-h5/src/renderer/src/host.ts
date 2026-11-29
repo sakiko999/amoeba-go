@@ -68,3 +68,60 @@ export function danmakuStream(target: PlayTarget): DanmakuStream {
     return () => chan.close();
   };
 }
+
+interface TabSummary {
+  instanceId: string;
+  active: boolean;
+}
+
+/**
+ * 订阅「本 tab 激活且页面文档可见」双重状态。
+ * 结合 tabs.changed / Tabs.Summaries 与 document.visibilitychange，仅在组合值变化时回调。
+ */
+export function subscribeTabActive(cb: (active: boolean) => void): () => void {
+  const id = instanceId();
+  const rt = bridge();
+  let alive = true;
+  let tabActive = true;
+  let docVisible = !document.hidden;
+  let last = tabActive && docVisible;
+
+  const emit = (): void => {
+    const next = tabActive && docVisible;
+    if (next === last) return;
+    last = next;
+    cb(next);
+  };
+
+  const applyList = (list: TabSummary[]): void => {
+    const self = list.find((item) => item.instanceId === id);
+    if (self === undefined) return;
+    tabActive = self.active;
+    emit();
+  };
+
+  const offTabs = rt.on("tabs.changed", (payload) => {
+    if (Array.isArray(payload)) applyList(payload as TabSummary[]);
+  });
+
+  const onVisibility = (): void => {
+    docVisible = !document.hidden;
+    emit();
+  };
+  document.addEventListener("visibilitychange", onVisibility);
+
+  void rt
+    .call("Tabs.Summaries")
+    .then((raw) => {
+      if (alive && Array.isArray(raw)) applyList(raw as TabSummary[]);
+    })
+    .catch(() => {
+      // 初始查询失败不影响后续事件同步
+    });
+
+  return () => {
+    alive = false;
+    offTabs();
+    document.removeEventListener("visibilitychange", onVisibility);
+  };
+}

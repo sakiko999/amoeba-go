@@ -6,7 +6,7 @@ import "testing"
 
 func TestLoginFlows(t *testing.T) {
 	flows := LoginFlows()
-	want := []string{"weibo", "xhs", "douyin", "douban", "bili"}
+	want := []string{"weibo", "xhs", "douyin", "douban", "bili", "douyu"}
 	if len(flows) != len(want) {
 		t.Fatalf("LoginFlows = %d, want %d", len(flows), len(want))
 	}

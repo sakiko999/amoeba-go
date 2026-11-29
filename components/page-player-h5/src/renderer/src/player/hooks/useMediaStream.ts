@@ -1,9 +1,9 @@
 /**
- * useMediaStream —— hls.js / flv.js 生命周期 hook(一个 hook 管两种流)。
+ * useMediaStream —— hls.js / mpegts.js / dash.js 生命周期 hook。
  *
- * 给 <video> 挂 m3u8(HLS)或 http-flv 播放:
+ * 给 <video> 挂 m3u8(HLS)、http-flv(mpegts.js) 或 DASH 播放:
  *   - HLS:能原生播(Safari/iOS)→ video.src;否则 Hls.js attach。
- *   - FLV:浏览器无原生支持 → flv.js(flvjs.isSupported 时),MSE 播放。
+ *   - FLV:浏览器无原生支持 → mpegts.js(mpegts.isSupported 时),MSE 播放。
  *
  * StrictMode 双挂载安全:effect 始终返回 cleanup(销毁当前实例),
  * 重跑时先销毁旧实例再建新。
@@ -11,10 +11,10 @@
 
 import type { MediaStream } from "../types.ts"
 // ⚠️ 三个引擎都是**类型导入 + effect 内动态 import**：播放器代码本身在首屏（视频会话
-// 常驻宿主），但这 1.5MB 引擎只在真正开始播放某类流时才加载（2026-11-01）。
+// 常驻宿主），但这些引擎只在真正开始播放某类流时才加载（2026-11-01）。
 import type * as dashjs from "dashjs"
-import type flvjs from "flv.js"
 import type Hls from "hls.js"
+import type mpegts from "mpegts.js"
 import { useEffect, useRef } from "react"
 
 import { DashHostLoader } from "../engines/dashHostLoader.ts"
@@ -49,7 +49,7 @@ export function useMediaStream({
   retryKey?: number
 }): void {
   const hlsRef = useRef<Hls | null>(null)
-  const flvRef = useRef<flvjs.Player | null>(null)
+  const flvRef = useRef<mpegts.Player | null>(null)
   const dashRef = useRef<dashjs.MediaPlayerClass | null>(null)
   const dashUrlRef = useRef<string | null>(null)
   // onError 用 ref 持有:调用方每次渲染传新函数,但 effect 不该因它重跑
@@ -194,34 +194,65 @@ export function useMediaStream({
 
       // FLV 分支(仅 http-flv;rtmp:// 播不了)。
       if (isFlvStream(stream)) {
-        const { default: flvjs } = await import("flv.js")
+        const mod = await import("mpegts.js")
         if (disposed) return
-        if (!flvjs.isSupported()) {
+        const mpegtsjs = mod.default ?? mod
+        if (!mpegtsjs.isSupported()) {
           report?.(new Error("当前环境不支持 FLV 播放"))
           teardown = cleanup
           return
         }
-        const flv = flvjs.createPlayer(
+        // 关闭 stash 缓冲与静音帧填充，避免首包音视频时间戳错位导致开播后前几秒无声，
+        // 同时开启直播自动追帧与 SourceBuffer 自动清理防止长播延迟累积。
+        const flv = mpegtsjs.createPlayer(
           { type: "flv", url: stream.url, isLive: true },
-          // flv.js 不直接支持自定义 header;referer 靠页面本身,UA 走默认。
+          {
+            enableWorker: false,
+            enableStashBuffer: false,
+            fixAudioTimestampGap: false,
+            autoCleanupSourceBuffer: true,
+            autoCleanupMaxBackwardDuration: 60,
+            autoCleanupMinBackwardDuration: 30,
+            liveBufferLatencyChasing: true,
+            liveBufferLatencyMaxLatency: 3.0,
+            liveBufferLatencyMinRemain: 0.8,
+          },
         )
         flvRef.current = flv
         reportStats({ engine: "flv" })
-        flv.on(flvjs.Events.ERROR, (_t, _d, e) => {
-          log.engineError({ engine: "flv", err: e })
-          report?.(e)
+        flv.on(mpegtsjs.Events.MEDIA_INFO, (info: mpegts.MSEPlayerMediaInfo) => {
+          const codecs = [info.videoCodec, info.audioCodec].filter(Boolean).join(" / ") || undefined
+          const kbps = (info.videoDataRate ?? 0) + (info.audioDataRate ?? 0)
+          reportStats({
+            engine: "flv",
+            height: info.height || undefined,
+            bitrate: kbps > 0 ? kbps * 1000 : undefined,
+            codecs,
+          })
+        })
+        flv.on(mpegtsjs.Events.ERROR, (errorType: string, errorDetail: string, info?: { code?: number; msg?: string }) => {
+          log.engineError({ engine: "flv", err: info ?? errorDetail })
+          const suffix = info?.msg ? `: ${info.msg}` : info?.code ? ` (code ${info.code})` : ""
+          report?.(new Error(`mpegts ${errorType}: ${errorDetail}${suffix}`))
         })
         flv.attachMediaElement(video)
         flv.load()
-        // 起播:autoPlay=true 带声(已 unlock),被拦降级静音。统一等 video 的 canplay
-        // (浏览器权威「可播」信号,METADATA_ARRIVED 只是 FLV 头就绪、不保证能播)。
+        // 起播:autoPlay=true 带声(已 unlock),被拦降级静音。统一等 video 的 canplay;
+        // 若首包音频/视频起始位置晚于 0 点，先对齐到 buffered.start(0) 再起播。
         video.muted = autoPlay ? prevMuted : true
         const attemptPlay = () => {
           if (!video.isConnected) return
+          if (video.buffered.length > 0 && video.currentTime < video.buffered.start(0)) {
+            try {
+              video.currentTime = video.buffered.start(0)
+            } catch {
+              // ignore
+            }
+          }
           attemptPlayWithMuteFallback(video, () => flv.play(), { autoPlay, onFail: report })
         }
         video.addEventListener("canplay", attemptPlay, { once: true })
-        // 清理:flv.destroy() 移除 flv 事件;video 上的 canplay 需手动移除。
+        // 清理:flv.destroy() 移除 mpegts 事件;video 上的 canplay 需手动移除。
         teardown = () => {
           video.removeEventListener("canplay", attemptPlay)
           cleanup()

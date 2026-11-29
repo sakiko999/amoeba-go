@@ -36,11 +36,105 @@ const (
 	visionosOSVersion     = "26.5.23O471"
 )
 
+type innertubeClientSpec struct {
+	clientName    string
+	clientVersion string
+	userAgent     string
+	deviceMake    string
+	deviceModel   string
+	osName        string
+	osVersion     string
+	androidSDK    int
+	gl            string
+	endpoint      string
+	apiFormatV2   bool
+}
+
+func (s innertubeClientSpec) contextClient(visitorData string) map[string]any {
+	client := map[string]any{
+		"clientName":    s.clientName,
+		"clientVersion": s.clientVersion,
+		"hl":            "en",
+		"visitorData":   visitorData,
+	}
+	if s.deviceMake != "" {
+		client["deviceMake"] = s.deviceMake
+	}
+	if s.deviceModel != "" {
+		client["deviceModel"] = s.deviceModel
+	}
+	if s.osName != "" {
+		client["osName"] = s.osName
+	}
+	if s.osVersion != "" {
+		client["osVersion"] = s.osVersion
+	}
+	if s.androidSDK != 0 {
+		client["androidSdkVersion"] = s.androidSDK
+	}
+	if s.gl != "" {
+		client["gl"] = s.gl
+	}
+	return client
+}
+
+// innertubeClients 集中管理 InnerTube 客户端配置(参数形状参考 yt-dlp INNERTUBE_CLIENTS)。
+var innertubeClients = map[string]innertubeClientSpec{
+	"VISIONOS": {
+		clientName:    "VISIONOS",
+		clientVersion: visionosClientVersion,
+		userAgent:     visionosUA,
+		deviceMake:    "Apple",
+		deviceModel:   visionosDeviceModel,
+		osName:        "visionOS",
+		osVersion:     visionosOSVersion,
+		gl:            "US",
+		endpoint:      youtubeiGapisV1,
+		apiFormatV2:   true,
+	},
+	"ANDROID_VR": {
+		clientName:    "ANDROID_VR",
+		clientVersion: androidClientVersion,
+		userAgent:     androidUA,
+		deviceMake:    "Oculus",
+		deviceModel:   "Quest 3",
+		osName:        "Android",
+		osVersion:     "12L",
+		androidSDK:    32,
+		endpoint:      youtubeiGapisV1,
+		apiFormatV2:   true,
+	},
+	"WEB": {
+		clientName:    "WEB",
+		clientVersion: webClientVersion,
+		userAgent:     desktopChromeUA,
+		endpoint:      youtubeiV1,
+	},
+	"IOS": {
+		clientName:    "IOS",
+		clientVersion: iosClientVersion,
+		userAgent:     iosUA,
+		deviceMake:    "Apple",
+		deviceModel:   iosDeviceModel,
+		endpoint:      youtubeiGapisV1,
+		apiFormatV2:   true,
+	},
+}
+
 var visitorState struct {
 	mu    sync.Mutex
 	value string
 	err   error
 	wait  chan struct{}
+}
+
+// resetVisitorData 清空内存缓存的 visitorData,用于风控恢复或测试隔离。
+func resetVisitorData() {
+	visitorState.mu.Lock()
+	visitorState.value = ""
+	visitorState.err = nil
+	visitorState.wait = nil
+	visitorState.mu.Unlock()
 }
 
 func getVisitorData(ctx context.Context, sc *platform.ServiceContext) (string, error) {
@@ -166,28 +260,58 @@ func youtubeBrowse(ctx context.Context, sc *platform.ServiceContext, browseID st
 	return parseJSONValue(raw)
 }
 
-var loginRequiredRe = regexp.MustCompile(`(?i)login_required`)
-var privateReasonRe = regexp.MustCompile(`(?i)private|age|members`)
+var (
+	loginRequiredRe = regexp.MustCompile(`(?i)login_required|sign in`)
+	privateReasonRe = regexp.MustCompile(`(?i)private|age|members`)
+	botReasonRe     = regexp.MustCompile(`(?i)confirm you'?re not a bot|sign in to confirm|potoken`)
+	geoReasonRe     = regexp.MustCompile(`(?i)not available in your country|country|region|geo`)
+	offlineReasonRe = regexp.MustCompile(`(?i)live_stream_offline|offline|live event has ended|unavailable`)
+)
 
 func checkPlayability(res *playerResponse, videoID string) error {
 	st := res.PlayabilityStatus
 	if st != nil && derefString(st.Status) == "OK" {
 		return nil
 	}
-	reason := "unknown"
+	statusStr := ""
+	reason := ""
+	screenText := ""
 	if st != nil {
+		statusStr = derefString(st.Status)
 		if st.Reason != nil {
 			reason = *st.Reason
-		} else if st.Status != nil {
-			reason = *st.Status
+		}
+		if st.ErrorScreen != nil {
+			screenText = errorScreenSimpleText(st.ErrorScreen)
 		}
 	}
-	if loginRequiredRe.MatchString(reason) && st != nil && st.ErrorScreen != nil {
-		if stReason := errorScreenSimpleText(st.ErrorScreen); stReason != "" && privateReasonRe.MatchString(stReason) {
-			return fmt.Errorf("YouTube 视频不可播:%s", stReason)
-		}
+	if reason == "" {
+		reason = screenText
 	}
-	return fmt.Errorf("YouTube 视频不可播(%s): https://www.youtube.com/watch?v=%s", reason, videoID)
+	if reason == "" {
+		reason = statusStr
+	}
+	if reason == "" {
+		reason = "unknown"
+	}
+	combined := statusStr + " " + reason + " " + screenText
+	watchURL := "https://www.youtube.com/watch?v=" + videoID
+	switch {
+	case botReasonRe.MatchString(combined):
+		return fmt.Errorf("YouTube 视频不可播(需要登录或人机验证/风控/poToken: %s): %s", reason, watchURL)
+	case geoReasonRe.MatchString(combined):
+		return fmt.Errorf("YouTube 视频不可播(地区受限: %s): %s", reason, watchURL)
+	case offlineReasonRe.MatchString(combined):
+		return fmt.Errorf("YouTube 视频不可播(未开播或不可用: %s): %s", reason, watchURL)
+	case loginRequiredRe.MatchString(combined) || privateReasonRe.MatchString(combined):
+		detail := reason
+		if screenText != "" {
+			detail = screenText
+		}
+		return fmt.Errorf("YouTube 视频不可播(需要登录或权限受限: %s): %s", detail, watchURL)
+	default:
+		return fmt.Errorf("YouTube 视频不可播(%s): %s", reason, watchURL)
+	}
 }
 
 func errorScreenSimpleText(screen map[string]any) string {

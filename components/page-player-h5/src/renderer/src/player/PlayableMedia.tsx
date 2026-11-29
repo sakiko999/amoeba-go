@@ -147,6 +147,7 @@ export function PlayableMedia({
   live,
   theater,
   hideStats,
+  suspended = false,
 }: {
   /** refresh 已带的可播流(可选)。 */
   streams?: MediaStream[]
@@ -225,6 +226,8 @@ export function PlayableMedia({
    * 播放器本身不感知宿主形态;小窗只有帧 chrome,诊断面板会盖住画面且无处关闭.
    */
   hideStats?: boolean
+  /** 非激活 tab 挂起:暂停弹幕/波形/统计轮询/进度条刷新,媒体流照常播放。 */
+  suspended?: boolean
 }) {
   const [resolved, setResolved] = useState<ResolvePlayback | null>(null)
   const [error, setError] = useState<unknown>(null)
@@ -285,7 +288,8 @@ export function PlayableMedia({
   }, [autoResolve])
 
   // 选流 + 档位。
-  const { stream, qualityOptions, switchQuality } = useStreamSelection(playStreams)
+  const { stream, qualityOptions, activeQualityKey, activeQualityLabel, switchQuality } =
+    useStreamSelection(playStreams)
 
   // ── 听视频(audioOnly):把选出的流的 MPD 剥成 audio-only ──────────────────────
   // 各档 MPD 内嵌同一条最高码率音轨(resolve/utils/mpd.ts 的装配契约),取哪档剥都
@@ -513,6 +517,30 @@ export function PlayableMedia({
     return () => el.removeEventListener("timeupdate", handle)
   }, [stream?.url, listenMode])
 
+  // 点播切档保进度：非直播且非纯音频模式下更换 stream 时跳回切档前的播放位置。
+  const prevStreamKeyRef = useRef<string | null>(null)
+  const streamSwitchKey = stream ? `${stream.url}|${stream.dashManifest ?? ""}` : null
+  useEffect(() => {
+    const prev = prevStreamKeyRef.current
+    prevStreamKeyRef.current = streamSwitchKey
+    if (!prev || !streamSwitchKey || prev === streamSwitchKey) return
+    if (live || audioElMode) return
+    const seekTo = lastPosRef.current
+    if (seekTo <= 3) return
+    const el = mediaEl()
+    if (!el) return
+    const apply = () => {
+      try {
+        el.currentTime = seekTo
+      } catch {
+        // ignore
+      }
+    }
+    el.addEventListener("loadedmetadata", apply, { once: true })
+    return () => el.removeEventListener("loadedmetadata", apply)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [streamSwitchKey, live, audioElMode])
+
   // 播完上报(自动播下一条)。与 onProgress 同款:直接听元素事件,覆盖全部播放分支
   // (含没有 VideoShell 的兜底裸 <video>)。ref 存回调,避免每次渲染重挂监听。
   const onEndedRef = useRef(onEnded)
@@ -629,6 +657,7 @@ export function PlayableMedia({
         mediaRef={audioRef}
         seed={audioStage?.seed ?? ""}
         {...audioStage}
+        suspended={suspended}
         className={className}
         onError={(e) => setPlayError(e)}
       />
@@ -644,13 +673,15 @@ export function PlayableMedia({
         src={isProgressiveVideo(stream) ? stream.url : undefined}
         autoPlay={autoPlay}
         qualityOptions={qualityOptions}
-        activeQuality={stream.rate}
+        activeQuality={activeQualityKey}
+        activeQualityLabel={activeQualityLabel}
         stats={needsStreamPlayer ? engineStats : { engine: "native", host: streamHost(stream.url) }}
         sessionStartedAt={sessionStartedAt.current}
         onQuality={switchQuality}
         mode={live === undefined ? undefined : live ? "live" : "video"}
         theater={theater}
         hideStats={hideStats}
+        suspended={suspended}
         onMediaError={(code, msg) => {
           setPlayError(new Error(`原生媒体错误(code=${code ?? "?"}): ${msg}`))
           onError?.(new Error(msg))
@@ -670,6 +701,7 @@ export function PlayableMedia({
         seed={audioStage?.seed ?? stream.url}
         {...audioStage}
         src={stream.url}
+        suspended={suspended}
         className={className}
         onError={(e) => {
           setPlayError(e)

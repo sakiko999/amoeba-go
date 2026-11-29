@@ -1,6 +1,7 @@
 package tabs
 
 import (
+	"context"
 	"testing"
 
 	"github.com/egoist/mygo"
@@ -66,5 +67,39 @@ func TestDebugMenuTarget(t *testing.T) {
 	m.active = "missing"
 	if got := m.debugTarget(); got != "" {
 		t.Fatalf("debugTarget() = %q for missing active tab, want empty", got)
+	}
+}
+
+func TestServiceSummaries(t *testing.T) {
+	m := NewManager(nil, nil)
+	m.entries["t-1"] = &entry{instanceID: "t-1", kind: "home", title: "首页"}
+	m.entries["t-2"] = &entry{instanceID: "t-2", kind: "player-h5", title: "播放"}
+	m.order = []string{"t-1", "t-2"}
+	m.active = "t-2"
+
+	got, err := NewService(m).Summaries(context.Background())
+	if err != nil {
+		t.Fatalf("Summaries() error = %v", err)
+	}
+	if len(got) != 2 || got[0].Active || !got[1].Active || got[1].InstanceID != "t-2" {
+		t.Fatalf("Summaries() = %+v, want t-2 active", got)
+	}
+}
+
+func TestCreateActivatesExistingKind(t *testing.T) {
+	m := NewManager(nil, nil)
+	m.entries["home-1"] = &entry{instanceID: "home-1", kind: "home", title: "首页"}
+	m.entries["search-2"] = &entry{instanceID: "search-2", kind: "search", title: "聚合搜索"}
+	m.order = []string{"home-1", "search-2"}
+	m.active = "home-1"
+
+	if err := m.Create("search"); err != nil {
+		t.Fatalf("Create(search) error = %v", err)
+	}
+	if len(m.order) != 2 {
+		t.Fatalf("len(order) = %d, want 2 (should reuse existing tab)", len(m.order))
+	}
+	if m.active != "search-2" {
+		t.Fatalf("active = %q, want search-2", m.active)
 	}
 }

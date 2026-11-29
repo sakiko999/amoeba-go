@@ -1,21 +1,13 @@
 /**
- * PlayerStatsOverlay —— 播放器「统计信息」(stats for nerds,B 站右键同名面板)。
+ * PlayerStatsOverlay —— 播放器「详细统计信息」(YouTube Stats for Nerds 风格遥测 HUD)。
  *
- * 视觉对齐 B 站:左上角半透明黑面板、label/value 两列、等宽数字,分三组:
- *   - **会话**:引擎、档位、清晰度、流主机、会话时长;
- *   - **画面**:分辨率、帧率、丢帧、码率、编解码器、播放位置、缓冲健康;
- *   - **音频**:音轨、音量、播放速率、直播延迟。
- *
- * 数据只来自**当前这一条流**:`EngineStats`(useMediaStream 上报)+ 每 500ms 轮询
- * `<video>`。未知项整行不渲染 —— 引擎拿不到的字段(如 FLV 没有码率/编解码器)
- * 显示一排「—」只会让人以为播放坏了。
- * ⚠️ 不读宿主进程级网络统计:那是**进程级**数据,当前播的是抖音时也会
- * 显示上一次 B 站请求的主机/耗时,已被误读成「直播走隧道」。
- * 纯只读,面板 `pointer-events-none` 不挡画面。
- * ⚠️ 不用桌面端 StateBlock/Menu:player 是独立包,不能反向依赖 desktop。
+ * 数据只来自当前 `<video>` 与当前流 `EngineStats`（不读宿主进程级网络统计）：
+ *   - 实时图表（32 点滚动窗口）：缓冲健康度折线图、实时帧率折线图、实时解码吞吐柱图；
+ *   - 结构化明细：流与画质、播放与音频；未知项整行省略；
+ *   - 顶栏支持一键复制调试信息与关闭；非激活 tab 挂起停止 500ms 轮询并重置采样基线。
  */
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type ReactElement } from "react"
 
 import {
   bufferedAhead,
@@ -27,13 +19,22 @@ import {
   formatLevel,
   formatVolume,
 } from "./stats.ts"
+import {
+  MetricChartCard,
+  MiniBarChart,
+  pushSample,
+  SparklineChart,
+} from "./StatsCharts.tsx"
 import { formatTime } from "./utils/time.ts"
 
 interface LiveInfo {
   resolution?: string
-  fps?: string
+  fpsNum?: number
+  fps: string
   bufferAhead: number
   dropped?: string
+  droppedRatio?: number
+  throughputBps?: number
   audio?: string
   volume: string
   rate: string
@@ -41,37 +42,75 @@ interface LiveInfo {
   duration: number
 }
 
+interface PrevSample {
+  frames: number
+  bytes?: number
+  at: number
+}
+
+interface ChartHistory {
+  buffer: number[]
+  fps: number[]
+  throughput: number[]
+}
+
+const EMPTY_HISTORY: ChartHistory = { buffer: [], fps: [], throughput: [] }
+
 function readAudio(video: HTMLVideoElement): string | undefined {
-  // Chromium 未实现 audioTracks(只有 Safari 有),退回解码字节数判断「有没有声音」。
   const tracks = (video as HTMLVideoElement & { audioTracks?: { length: number } }).audioTracks
   if (tracks && tracks.length) return `${tracks.length} 条`
   const decoded = (video as HTMLVideoElement & { webkitAudioDecodedByteCount?: number }).webkitAudioDecodedByteCount
   return decoded && decoded > 0 ? "有" : undefined
 }
 
-/**
- * 读一次实时状态。帧率用相邻两次采样的 `totalVideoFrames` 差计算
- * (首帧没有参照,不显示;暂停时增量为 0 → 0 fps)。
- */
+function readDecodedBytes(video: HTMLVideoElement): number | undefined {
+  const ext = video as HTMLVideoElement & {
+    webkitVideoDecodedByteCount?: number
+    webkitAudioDecodedByteCount?: number
+  }
+  if (ext.webkitVideoDecodedByteCount === undefined && ext.webkitAudioDecodedByteCount === undefined) {
+    return undefined
+  }
+  return (ext.webkitVideoDecodedByteCount ?? 0) + (ext.webkitAudioDecodedByteCount ?? 0)
+}
+
 function readLive(
   videoRef: React.RefObject<HTMLVideoElement | null>,
-  prevFrame: React.RefObject<{ frames: number; at: number } | null>,
+  prevRef: React.RefObject<PrevSample | null>,
 ): LiveInfo | null {
   const v = videoRef.current
   if (!v) return null
   const q = v.getVideoPlaybackQuality?.()
+  const bytes = readDecodedBytes(v)
   const now = performance.now()
-  let fps: number | undefined
-  if (q && prevFrame.current) {
-    const dt = (now - prevFrame.current.at) / 1000
-    if (dt > 0.2) fps = (q.totalVideoFrames - prevFrame.current.frames) / dt
+
+  let fpsNum: number | undefined
+  let throughputBps: number | undefined
+  const prev = prevRef.current
+  if (prev) {
+    const dt = (now - prev.at) / 1000
+    if (dt > 0.2) {
+      if (q) fpsNum = Math.max(0, (q.totalVideoFrames - prev.frames) / dt)
+      if (bytes !== undefined && prev.bytes !== undefined && bytes >= prev.bytes) {
+        throughputBps = ((bytes - prev.bytes) * 8) / dt
+      }
+    }
   }
-  if (q) prevFrame.current = { frames: q.totalVideoFrames, at: now }
+  if (q || bytes !== undefined) {
+    prevRef.current = { frames: q?.totalVideoFrames ?? 0, bytes, at: now }
+  }
+
+  const droppedRatio =
+    q && q.totalVideoFrames > 0 ? q.droppedVideoFrames / q.totalVideoFrames : undefined
+
   return {
     resolution: v.videoWidth && v.videoHeight ? `${v.videoWidth}×${v.videoHeight}` : undefined,
-    fps: formatFps(fps),
+    fpsNum,
+    fps: formatFps(fpsNum),
     bufferAhead: bufferedAhead(v.buffered, v.currentTime),
     dropped: q ? formatDropped(q.droppedVideoFrames, q.totalVideoFrames) : undefined,
+    droppedRatio,
+    throughputBps,
     audio: readAudio(v),
     volume: formatVolume(v.volume, v.muted),
     rate: `${v.playbackRate.toFixed(2)}×`,
@@ -80,22 +119,32 @@ function readLive(
   }
 }
 
-/** 值未知(undefined / "—")时整行不渲染 —— 不做「一排破折号」。 */
-function Line({ label, value }: { label: string; value?: string }) {
-  if (!value || value === "—") return null
-  return (
-    <div className="flex gap-2 leading-5">
-      <span className="w-14 shrink-0 text-white/50">{label}</span>
-      <span className="min-w-0 break-all text-white/90 tabular-nums">{value}</span>
-    </div>
-  )
+function bufferColor(sec: number): string {
+  if (sec < 1) return "#f87171"
+  if (sec < 3) return "#fbbf24"
+  return "#34d399"
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Line({
+  label,
+  value,
+  tone = "default",
+}: {
+  label: string
+  value?: string
+  tone?: "default" | "warn" | "danger"
+}): ReactElement | null {
+  if (!value || value === "—") return null
+  const valueCls =
+    tone === "danger"
+      ? "text-red-400"
+      : tone === "warn"
+        ? "text-amber-300"
+        : "text-white/90"
   return (
-    <div className="mt-1 first:mt-0">
-      <div className="mt-1.5 mb-0.5 text-[10px] font-medium tracking-wider text-white/40 uppercase">{title}</div>
-      {children}
+    <div className="flex items-baseline justify-between gap-3 leading-5">
+      <span className="shrink-0 text-white/48">{label}</span>
+      <span className={`min-w-0 truncate text-right tabular-nums ${valueCls}`}>{value}</span>
     </div>
   )
 }
@@ -106,38 +155,52 @@ export function PlayerStatsOverlay({
   sessionStartedAt,
   live,
   quality,
+  suspended = false,
+  onClose,
 }: {
   videoRef: React.RefObject<HTMLVideoElement | null>
   stats?: EngineStats | null
-  /** 播放会话起点(performance.now());缺省退回面板挂载时刻。 */
   sessionStartedAt?: number
-  /**
-   * 宿主声明的直播态。直播只显示已播时长(不拼 `/ 总时长`);
-   * undefined = 按 duration 判定(直播 HLS 的 duration 可能有限,宿主应尽量显式给)。
-   */
   live?: boolean
-  /** 当前选中的清晰度名(来自 stream.quality)。 */
   quality?: string
-}) {
+  suspended?: boolean
+  onClose?: () => void
+}): ReactElement {
   const [info, setInfo] = useState<LiveInfo | null>(null)
+  const [history, setHistory] = useState<ChartHistory>(EMPTY_HISTORY)
   const [sessionSec, setSessionSec] = useState(0)
-  const prevFrame = useRef<{ frames: number; at: number } | null>(null)
+  const [copied, setCopied] = useState(false)
+  const prevSample = useRef<PrevSample | null>(null)
 
   useEffect(() => {
-    // 立即读一次(打开面板就应有数据),之后 500ms 刷新;会话时长同频刷新。
-    // ⚠️ 会话时长从**播放会话起点**算,不是面板打开时刻 —— 否则「刚打开就 0:01」。
+    if (suspended) {
+      prevSample.current = null
+      return
+    }
     const startedAt = sessionStartedAt ?? performance.now()
-    setInfo(readLive(videoRef, prevFrame))
-    const timer = window.setInterval(() => {
-      setInfo(readLive(videoRef, prevFrame))
+    const sampleOnce = () => {
+      const next = readLive(videoRef, prevSample)
+      setInfo(next)
       setSessionSec((performance.now() - startedAt) / 1000)
-    }, 500)
+      if (!next) return
+      setHistory((prev) => ({
+        buffer: pushSample(prev.buffer, next.bufferAhead),
+        fps: next.fpsNum !== undefined ? pushSample(prev.fps, next.fpsNum) : prev.fps,
+        throughput:
+          next.throughputBps !== undefined
+            ? pushSample(prev.throughput, next.throughputBps / 1000)
+            : prev.throughput,
+      }))
+    }
+    sampleOnce()
+    const timer = window.setInterval(sampleOnce, 500)
     return () => window.clearInterval(timer)
-  }, [videoRef, sessionStartedAt])
+  }, [videoRef, sessionStartedAt, suspended])
 
-  // 「当前 / 最佳分辨率」:元素实际解码尺寸 / 引擎声明的档位高度。
-  const resolution = info?.resolution && stats?.height ? `${info.resolution} / ${stats.height}p` : info?.resolution
-  // 直播(显式声明,或没有有限时长时的兜底)只显示已播时间。
+  const resolution =
+    info?.resolution && stats?.height
+      ? `${info.resolution} / ${stats.height}p`
+      : info?.resolution
   const isLive = live ?? (info ? info.duration <= 0 : false)
   const position = info
     ? isLive || info.duration <= 0
@@ -145,33 +208,137 @@ export function PlayerStatsOverlay({
       : `${formatTime(info.currentTime)} / ${formatTime(info.duration)}`
     : undefined
 
+  const bufSec = info?.bufferAhead ?? 0
+  const bufAccent = bufferColor(bufSec)
+  const hasThroughput = history.throughput.length > 0
+  const droppedTone =
+    info?.droppedRatio !== undefined && info.droppedRatio > 0.03
+      ? "danger"
+      : info?.droppedRatio !== undefined && info.droppedRatio > 0.005
+        ? "warn"
+        : "default"
+
+  const handleCopy = (): void => {
+    const lines = [
+      `Mode: ${isLive ? "LIVE" : "VOD"} | Engine: ${stats ? engineLabel(stats.engine) : "—"}`,
+      `Quality: ${quality ?? "—"} | Level: ${stats ? formatLevel(stats) : "—"}`,
+      `Host: ${stats?.host ?? "—"} | Codecs: ${stats?.codecs ?? "—"}`,
+      `Resolution: ${resolution ?? "—"} | FPS: ${info?.fps ?? "—"} | Dropped: ${info?.dropped ?? "—"}`,
+      `Buffer: ${bufSec.toFixed(1)} s | Bitrate: ${formatBitrate(stats?.bitrate)} | Position: ${position ?? "—"}`,
+    ]
+    void navigator.clipboard?.writeText(lines.join("\n")).then(() => {
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1500)
+    }).catch(() => {})
+  }
+
   return (
-    <div className="pointer-events-none absolute top-2 left-2 z-20 max-w-[min(26rem,90%)] rounded-[2px] bg-[#141414]/90 p-2.5 font-mono text-[11px] text-white/90">
-      <div className="mb-1 text-xs font-semibold text-white">统计信息</div>
-      <Section title="会话">
-        <Line label="引擎" value={stats ? engineLabel(stats.engine) : undefined} />
-        <Line label="档位" value={stats ? formatLevel(stats) : undefined} />
-        <Line label="清晰度" value={quality} />
-        <Line label="流主机" value={stats?.host} />
-        <Line label="会话时长" value={formatTime(sessionSec)} />
-      </Section>
-      <Section title="画面">
-        <Line label="分辨率" value={resolution} />
-        <Line label="帧率" value={info?.fps} />
-        <Line label="丢帧" value={info?.dropped} />
-        <Line label="码率" value={stats ? formatBitrate(stats.bitrate) : undefined} />
-        <Line label="编解码器" value={stats?.codecs} />
-        <Line label="播放位置" value={position} />
-        <Line label="缓冲健康" value={info ? `${info.bufferAhead.toFixed(1)} s` : undefined} />
-      </Section>
-      <Section title="音频">
-        <Line label="音轨" value={info?.audio} />
-        <Line label="音量" value={info?.volume} />
-        <Line label="播放速率" value={info?.rate} />
-        {stats?.liveLatency !== undefined && stats.liveLatency > 0 ? (
-          <Line label="直播延迟" value={`${stats.liveLatency.toFixed(1)} s`} />
-        ) : null}
-      </Section>
+    <div
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      className="pointer-events-auto absolute top-3 left-3 z-20 w-[min(25rem,calc(100%-1.5rem))] rounded-xl border border-white/12 bg-[#0d0f14]/88 p-3 font-mono text-[11px] text-white/90 shadow-2xl backdrop-blur-md"
+    >
+      <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="text-xs font-semibold text-white">详细统计</span>
+          <span
+            className={
+              isLive
+                ? "rounded bg-red-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-red-400"
+                : "rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-sky-300"
+            }
+          >
+            {isLive ? "LIVE" : "VOD"}
+          </span>
+          {stats && (
+            <span className="truncate rounded bg-white/8 px-1.5 py-0.5 text-[10px] text-white/70">
+              {engineLabel(stats.engine)}
+            </span>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span className="text-[10px] text-white/45 tabular-nums">
+            {formatTime(sessionSec)}
+          </span>
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="rounded border border-white/12 bg-white/6 px-1.5 py-0.5 text-[10px] text-white/75 transition-colors hover:bg-white/14 hover:text-white"
+          >
+            {copied ? "已复制" : "复制"}
+          </button>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="关闭统计信息"
+              className="flex size-5 items-center justify-center rounded border border-white/12 bg-white/6 text-xs text-white/70 transition-colors hover:bg-white/16 hover:text-white"
+            >
+              ×
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="mb-2.5 grid grid-cols-2 gap-2">
+        <MetricChartCard
+          label="缓冲健康"
+          value={`${bufSec.toFixed(1)} s`}
+          accentColor={bufAccent}
+          hint={stats?.liveLatency !== undefined && stats.liveLatency > 0 ? `延迟 ${stats.liveLatency.toFixed(1)} s` : undefined}
+        >
+          <SparklineChart values={history.buffer} color={bufAccent} minMax={10} />
+        </MetricChartCard>
+
+        <MetricChartCard
+          label="实时帧率"
+          value={info?.fps && info.fps !== "—" ? info.fps : "采样中"}
+          accentColor="#38bdf8"
+          hint={info?.dropped && info.dropped !== "—" ? `丢帧 ${info.dropped}` : undefined}
+        >
+          <SparklineChart values={history.fps} color="#38bdf8" minMax={60} />
+        </MetricChartCard>
+
+        {hasThroughput && (
+          <div className="col-span-2">
+            <MetricChartCard
+              label="解码吞吐 (近 16 秒)"
+              value={formatBitrate(info?.throughputBps ?? stats?.bitrate)}
+              accentColor="#a78bfa"
+              hint={stats?.bitrate ? `声明码率 ${formatBitrate(stats.bitrate)}` : undefined}
+            >
+              <MiniBarChart values={history.throughput} color="#a78bfa" minMax={500} height={26} />
+            </MetricChartCard>
+          </div>
+        )}
+      </div>
+
+      <div className="grid gap-2 sm:grid-cols-2">
+        <div className="space-y-0.5 border-t border-white/10 pt-2">
+          <div className="mb-1 text-[9.5px] font-medium tracking-wider text-white/40 uppercase">
+            流与画质
+          </div>
+          <Line label="清晰度" value={quality} />
+          <Line label="档位" value={stats ? formatLevel(stats) : undefined} />
+          <Line label="分辨率" value={resolution} />
+          <Line label="编解码" value={stats?.codecs} />
+          <Line label="流主机" value={stats?.host} />
+        </div>
+
+        <div className="space-y-0.5 border-t border-white/10 pt-2">
+          <div className="mb-1 text-[9.5px] font-medium tracking-wider text-white/40 uppercase">
+            播放与音频
+          </div>
+          <Line label="位置" value={position} />
+          <Line label="丢帧" value={info?.dropped} tone={droppedTone} />
+          <Line label="码率" value={stats ? formatBitrate(stats.bitrate) : undefined} />
+          <Line label="音轨" value={info?.audio} />
+          <Line label="音量" value={info?.volume} />
+          <Line label="速率" value={info?.rate} />
+        </div>
+      </div>
     </div>
   )
 }

@@ -1,13 +1,21 @@
-/** 平台分区目录页：读取分类列表渠道并渲染可进入的分区卡片。 */
+/** 平台分区目录页：读取分类列表渠道并渲染 Broadcast Studio 风格分区卡片。 */
 
+import { useEffect, useState, type ReactElement } from "react";
 import { Loader2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { PlatformIcon, platformColor } from "platform-icons";
+import {
+  CardGridSkeleton,
+  ErrorBanner,
+  PageHeader,
+  PageShell,
+  ProgressBar,
+} from "../patterns";
 import {
   channels,
   fetchPage,
   liveTarget,
-  type OpenCategoryParams,
   onOpenCategory,
+  type OpenCategoryParams,
 } from "./api";
 import { CategoryGrid } from "./CategoryGrid";
 import { LiveList } from "./LiveList";
@@ -21,7 +29,7 @@ export function LiveCategoryPage({
   namespace: string;
   title: string;
   categoryKey: string;
-}): React.ReactElement {
+}): ReactElement {
   const [target, setTarget] = useState<OpenCategoryParams | null>(null);
 
   useEffect(() => {
@@ -51,9 +59,10 @@ export function CategoryPage({
   namespace: string;
   title: string;
   categoryKey: string;
-}): React.ReactElement {
+}): ReactElement {
   const [items, setItems] = useState<FeedItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const color = platformColor(namespace);
 
   useEffect(() => {
     let alive = true;
@@ -80,27 +89,43 @@ export function CategoryPage({
   }, [categoryKey, namespace]);
 
   return (
-    <main className="mx-auto max-w-5xl space-y-4 p-6">
-      <header className="flex items-center gap-2">
-        <h1 className="text-lg font-semibold">{title}</h1>
-        {items === null && error === null ? (
-          <Loader2 className="size-4 animate-spin text-muted-foreground" />
-        ) : null}
-      </header>
-      {error !== null && <p className="text-sm text-destructive">{error}</p>}
-      {items !== null && (
-        <CategoryGrid items={items} namespace={namespace} />
+    <PageShell accentColor={color} innerClassName="gap-7 pb-10">
+      <PageHeader
+        eyebrow="Categories"
+        accentColor={color}
+        icon={<PlatformIcon namespace={namespace} />}
+        title={title}
+        description="选择感兴趣的分区查看正在直播的主播"
+        badge={
+          items === null && error === null ? (
+            <Loader2 className="size-4 animate-spin text-muted-foreground" />
+          ) : undefined
+        }
+      />
+      {error !== null && <ErrorBanner title="加载分区失败" message={error} />}
+      {items === null && error === null && (
+        <div className="space-y-4">
+          <ProgressBar label="正在加载平台分区" accentColor={color} />
+          <CardGridSkeleton count={6} columns={3} itemHeightClass="h-44" />
+        </div>
       )}
-    </main>
+      {items !== null && <CategoryGrid items={items} namespace={namespace} />}
+    </PageShell>
   );
 }
 
-function CategoryList({ target }: { target: OpenCategoryParams }): React.ReactElement {
+function CategoryList({ target }: { target: OpenCategoryParams }): ReactElement {
+  const color = platformColor(target.namespace);
   return (
-    <main className="mx-auto max-w-5xl space-y-4 p-6">
-      <h1 className="text-lg font-semibold">{target.title}</h1>
+    <PageShell accentColor={color} innerClassName="gap-7 pb-10">
+      <PageHeader
+        eyebrow="Category Rooms"
+        accentColor={color}
+        icon={<PlatformIcon namespace={target.namespace} />}
+        title={target.title}
+        description="分区实时直播间列表"
+      />
       <LiveList namespace={target.namespace} channel={target.channel} info={target.info} />
-    </main>
+    </PageShell>
   );
 }
-

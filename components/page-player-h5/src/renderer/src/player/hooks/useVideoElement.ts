@@ -88,12 +88,18 @@ export function useVideoElement(
    * 而元素复用时会短暂保留上一条点播的 duration —— 两者都会把直播误判成点播。
    */
   live?: boolean,
+  /** 非激活 tab 挂起:暂停 MediaClock 订阅通知(媒体元素本身继续播放)。 */
+  suspended = false,
 ): { state: VideoPlayState; ops: VideoOps; clock: MediaClock } {
   const [state, setState] = useState<VideoPlayState>(INITIAL)
   // 热字段外部 store(跨重渲稳定;不触发本组件渲染)。
   const clockRef = useRef<MediaClock | null>(null)
   if (!clockRef.current) clockRef.current = createMediaClock()
   const clock = clockRef.current
+
+  useEffect(() => {
+    clock.setSuspended(suspended)
+  }, [clock, suspended])
 
   // onMediaError 用 ref 持最新(与 onErrorRef 同模式):父组件每次渲染传新函数,
   // 但监听 effect 不该因它重跑。

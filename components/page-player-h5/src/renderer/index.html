@@ -4,8 +4,8 @@
     <meta charset="utf-8" />
     <!-- 共享层：react/@demo/ui 解析到 vendor://（pack 时插件在 CSP meta 之后注入 import map）。
          媒体相关的放行项：
-           - media-src blob: → MSE（hls.js/dash.js/flv.js）的 SourceBuffer
-           - connect-src blob: → dash.js 经 fetch 拉 blob MPD；https/http 供 flv.js 直连 CDN
+           - media-src blob: → MSE（hls.js/dash.js/mpegts.js）的 SourceBuffer
+           - connect-src blob: → dash.js 经 fetch 拉 blob MPD；https/http 供 mpegts.js 直连 CDN
            - worker-src blob: → hls.js 的转封装 worker -->
     <meta
       http-equiv="Content-Security-Policy"

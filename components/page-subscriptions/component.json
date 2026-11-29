@@ -1,0 +1,8 @@
+{
+  "id": "subscriptions",
+  "kind": "page",
+  "name": "订阅",
+  "version": "0.1.0",
+  "color": "#f7768e",
+  "entry": "renderer/index.html"
+}

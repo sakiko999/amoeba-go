@@ -10,7 +10,7 @@
  */
 
 import type { DanmakuItem, DanmakuStream } from "../types.ts"
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 
 import type { MediaClock } from "../hooks/mediaClock.ts"
 import { log } from "../log/index.ts"
@@ -28,6 +28,8 @@ const PRE_MS = 500
 const LANE_GAP = 24
 /** seek 回跳阈值,ms(超过则重置 VOD 发射起点,防跳过未看区域弹幕丢失)。 */
 const SEEK_RESET_MS = 5000
+/** 直播后台静置超过该时长后主动退订弹幕流(释放 Go 侧 WS/解码),切回激活自动重连。 */
+const LIVE_IDLE_UNSUB_MS = 15_000
 
 interface Active {
   item: DanmakuItem
@@ -79,6 +81,7 @@ export function DanmakuLayer({
   clock,
   live,
   paused,
+  suspended = false,
 }: {
   /** 弹幕流(随 resolve 结果附带,已探测;无弹幕平台不传,不渲染层)。 */
   danmaku?: DanmakuStream
@@ -87,6 +90,8 @@ export function DanmakuLayer({
   /** 媒体是否直播(决定暂停冻结:点播暂停弹幕停,直播暂停聊天照收)。 */
   live: boolean
   paused: boolean
+  /** 非激活 tab 挂起:暂停 Canvas 渲染与发射,直播超 15s 自动退订断流。 */
+  suspended?: boolean
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const pendingRef = useRef<DanmakuItem[]>([])
@@ -104,12 +109,36 @@ export function DanmakuLayer({
   pausedRef.current = paused
   const liveRef = useRef(live)
   liveRef.current = live
+  const suspendedRef = useRef(suspended)
+  suspendedRef.current = suspended
+  const wasSuspendedRef = useRef(suspended)
+  const [liveDetached, setLiveDetached] = useState(false)
+
+  // 直播后台超过 15s 退订弹幕流(取消 Go 侧 WS/解码),切回激活立即恢复。
+  // VOD 点播保持订阅以保留完整 vodPool,避免切回时重复拉取全量文件。
+  useEffect(() => {
+    if (!live || !suspended) {
+      setLiveDetached(false)
+      return
+    }
+    const timer = window.setTimeout(() => setLiveDetached(true), LIVE_IDLE_UNSUB_MS)
+    return () => window.clearTimeout(timer)
+  }, [live, suspended])
+
+  // 从挂起恢复激活时同步 VOD 发射基线到当前时间,避免把后台经过的整段弹幕一次糊屏。
+  useEffect(() => {
+    const was = wasSuspendedRef.current
+    wasSuspendedRef.current = suspended
+    if (was && !suspended) {
+      lastTRef.current = clock.state.currentTime * 1000
+    }
+  }, [suspended, clock])
 
   // 订阅弹幕流(已探测,直接订阅)。有 timeMs → 累积 vodPool(待时间窗口);
   // 无 timeMs → 直接发射。生命周期(退订)收敛在本层,danmaku 身份由 resolve
-  // 结果决定,身份稳定不反复重订阅。
+  // 结果决定,身份稳定不反复重订阅(直播后台静置断流由 liveDetached 控制)。
   useEffect(() => {
-    if (!danmaku) return
+    if (!danmaku || liveDetached) return
     log.danmakuSubscribed()
     const unsub = danmaku((batch) => {
       const vod: DanmakuItem[] = []
@@ -122,13 +151,14 @@ export function DanmakuLayer({
         }
         vodPoolRef.current.push(...vod)
       }
-      if (liveNow.length) pendingRef.current.push(...liveNow)
+      // 非激活 tab 不积压实时直播弹幕,直接丢弃,避免切回时堆积糊屏。
+      if (liveNow.length && !suspendedRef.current) pendingRef.current.push(...liveNow)
     })
     return () => {
       log.danmakuUnsubscribed()
       unsub()
     }
-  }, [danmaku])
+  }, [danmaku, liveDetached])
 
   // VOD 时间窗口发射(暂停不推进;**任意大幅 seek**重置起点,已发射不重发)。
   //
@@ -138,7 +168,7 @@ export function DanmakuLayer({
   // 过的靠 spawnedRef 去重,不重发);前跳重置只跳过该段,不炸。
   useEffect(() => {
     const spawn = () => {
-      if (pausedRef.current) return
+      if (suspendedRef.current || pausedRef.current) return
       const t = clock.state.currentTime * 1000
       if (Math.abs(t - lastTRef.current) > SEEK_RESET_MS) {
         lastTRef.current = t
@@ -175,12 +205,21 @@ export function DanmakuLayer({
     return clock.subscribe(spawn)
   }, [clock])
 
-  // rAF 主循环:同步尺寸/lane → 发射 pending → 推进 active → 绘制。
+  // rAF 主循环:挂起时清屏并彻底停止 requestAnimationFrame,激活时恢复绘制。
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
     const ctx = canvas.getContext("2d")
     if (!ctx) return
+    if (suspended) {
+      pendingRef.current = []
+      activeRef.current = []
+      lanesRef.current = []
+      lastNowRef.current = 0
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
+      return
+    }
     let raf = 0
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw)
@@ -250,7 +289,7 @@ export function DanmakuLayer({
       cancelAnimationFrame(raf)
       lastNowRef.current = 0
     }
-  }, [])
+  }, [suspended])
 
   // 弹幕铺满播放器舞台(不跟随视频黑边)：舞台尺寸就是 canvas 绘制区域。
   return <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden />

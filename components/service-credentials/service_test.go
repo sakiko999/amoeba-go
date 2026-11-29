@@ -6,7 +6,9 @@ package credentials
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -234,5 +236,85 @@ func TestKeysMasking(t *testing.T) {
 	}
 	if err := svc.SetKey(ctx, SetKeyParams{Name: "nope", Value: "x"}); err == nil {
 		t.Fatal("未知密钥名应报错")
+	}
+}
+
+func TestRefreshIfNeeded(t *testing.T) {
+	now := time.Unix(1_700_500_000, 0)
+	refreshCalls := 0
+	var refreshErr error
+
+	creds := platform.NewCredentials(filepath.Join(t.TempDir(), "credentials.json"))
+	flow := fakeFlow("douyu", "斗鱼", []string{"douyu.com"}, "acf_auth")
+	flow.RefreshInterval = 4 * 24 * time.Hour
+	flow.Refresh = func(_ context.Context, _ *login.Env, cookies map[string]string) (map[string]string, error) {
+		refreshCalls++
+		if refreshErr != nil {
+			return nil, refreshErr
+		}
+		out := map[string]string{}
+		for k, v := range cookies {
+			out[k] = v
+		}
+		out["acf_auth"] = "renewed_" + strconv.Itoa(refreshCalls)
+		return out, nil
+	}
+
+	svc, _, err := NewService(creds, &logintest.Browser{}, nil, t.Logf, []login.Flow{flow}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.nowFn = func() time.Time { return now }
+
+	_ = creds.Set("douyu", "acf_auth=old; LTP0=keep")
+	_ = creds.Set(refreshKey("douyu"), strconv.FormatInt(now.Add(-3*24*time.Hour).Unix(), 10))
+	svc.RefreshIfNeeded(context.Background())
+	if refreshCalls != 0 {
+		t.Fatalf("未超阈值不应触发续期: calls=%d", refreshCalls)
+	}
+
+	// 超过 4 天 + 匿名模式：跳过。
+	now = now.Add(2 * 24 * time.Hour)
+	creds.SetAnonymous(true)
+	svc.RefreshIfNeeded(context.Background())
+	if refreshCalls != 0 {
+		t.Fatalf("匿名模式不应触发续期: calls=%d", refreshCalls)
+	}
+	creds.SetAnonymous(false)
+
+	// 续期失败：保留旧凭据且不刷新时间戳。
+	oldTS, _ := creds.StoredLookup(refreshKey("douyu"))
+	refreshErr = errors.New("network")
+	svc.RefreshIfNeeded(context.Background())
+	if refreshCalls != 1 {
+		t.Fatalf("应尝试续期一次: calls=%d", refreshCalls)
+	}
+	if v, _ := creds.StoredLookup("douyu"); !strings.Contains(v, "acf_auth=old") {
+		t.Fatalf("续期失败后旧 cookie 被覆盖: %q", v)
+	}
+	if ts, _ := creds.StoredLookup(refreshKey("douyu")); ts != oldTS {
+		t.Fatalf("续期失败不应更新时间戳: %q vs %q", ts, oldTS)
+	}
+
+	// 续期成功：更新镜像与时间戳，紧接着再检查不重复刷新。
+	refreshErr = nil
+	svc.RefreshIfNeeded(context.Background())
+	if refreshCalls != 2 {
+		t.Fatalf("calls = %d, want 2", refreshCalls)
+	}
+	if v, _ := creds.StoredLookup("douyu"); !strings.Contains(v, "acf_auth=renewed_2") || !strings.Contains(v, "LTP0=keep") {
+		t.Fatalf("续期成功镜像异常: %q", v)
+	}
+	svc.RefreshIfNeeded(context.Background())
+	if refreshCalls != 2 {
+		t.Fatalf("续期刚完成不应立即重刷: calls=%d", refreshCalls)
+	}
+
+	// Logout 同时清除 refreshed_at。
+	if _, err := svc.Logout(context.Background(), PlatformParams{Platform: "douyu"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := creds.StoredLookup(refreshKey("douyu")); ok {
+		t.Fatal("Logout 后未清除 refreshed_at")
 	}
 }

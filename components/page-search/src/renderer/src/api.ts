@@ -71,6 +71,16 @@ interface MygoChannel {
 interface MygoBridge {
   call(method: string, ...args: unknown[]): Promise<unknown>;
   channel<T>(onmessage?: (value: T) => void): MygoChannel;
+  on(name: string, listener: (payload: unknown) => void): () => void;
+}
+
+export interface SubscribedEntity {
+  key: string;
+  platform: string;
+  name: string;
+  roomId?: string;
+  uid?: string;
+  url?: string;
 }
 
 function bridge(): MygoBridge {
@@ -117,6 +127,49 @@ export async function openExternal(url: string): Promise<void> {
 
 export async function openPage(kind: string): Promise<void> {
   await bridge().call("Tabs.Create", kind);
+}
+
+export async function listSubscriptions(): Promise<SubscribedEntity[]> {
+  return (await bridge().call("Subscriptions.List")) as SubscribedEntity[];
+}
+
+export async function subscribeItem(
+  namespace: string,
+  item: Item,
+): Promise<SubscribedEntity> {
+  return (await bridge().call("Subscriptions.SubscribeItem", {
+    namespace,
+    item,
+  })) as SubscribedEntity;
+}
+
+export async function unsubscribe(key: string): Promise<boolean> {
+  return (await bridge().call("Subscriptions.Unsubscribe", key)) as boolean;
+}
+
+export function onSubscriptionsChanged(
+  cb: (list: SubscribedEntity[]) => void,
+): () => void {
+  return bridge().on("subscriptions.changed", (payload) => {
+    if (Array.isArray(payload)) {
+      cb(payload as SubscribedEntity[]);
+    }
+  });
+}
+
+export function matchSubscribed(
+  entities: SubscribedEntity[],
+  namespace: string,
+  item: Item,
+): SubscribedEntity | undefined {
+  const room = item.roomId?.trim().toLowerCase() ?? "";
+  const uid = item.author?.handle?.trim() ?? "";
+  return entities.find((e) => {
+    if (e.platform !== namespace) return false;
+    if (room !== "" && e.roomId?.trim().toLowerCase() === room) return true;
+    if (uid !== "" && e.uid?.trim() === uid) return true;
+    return Boolean(item.url && e.url === item.url);
+  });
 }
 
 export function query(

@@ -141,6 +141,7 @@ export function WaveformSeek({
   currentTime,
   duration,
   playing,
+  suspended = false,
   seed,
   chapters,
   onSeek,
@@ -152,6 +153,7 @@ export function WaveformSeek({
   currentTime: number
   duration: number
   playing: boolean
+  suspended?: boolean
   /** 条目稳定 id（决定波形形状）。 */
   seed: string
   chapters?: WaveChapter[]
@@ -162,10 +164,10 @@ export function WaveformSeek({
   const liveRef = useRef({ duration, playing, seed, chapters })
   liveRef.current = { duration, playing, seed, chapters }
 
-  // 画：播放中 rAF 连续推进；暂停时只在 timeupdate/resize/参数变化时画一帧。
+  // 画：播放中 rAF 连续推进；暂停时只在 timeupdate/resize/参数变化时画一帧；后台挂起停止重绘。
   useEffect(() => {
     const canvas = canvasRef.current
-    if (!canvas) return
+    if (!canvas || suspended) return
     const draw = () => drawWave(canvas, mediaRef.current?.currentTime ?? 0, liveRef.current)
     draw()
     const ro = new ResizeObserver(draw)
@@ -186,7 +188,7 @@ export function WaveformSeek({
       ro.disconnect()
       el?.removeEventListener("timeupdate", draw)
     }
-  }, [playing, duration, seed, chapters, mediaRef])
+  }, [playing, suspended, duration, seed, chapters, mediaRef])
 
   const seekFrom = useCallback(
     (clientX: number, el: HTMLElement) => {

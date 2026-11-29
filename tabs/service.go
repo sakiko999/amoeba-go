@@ -48,6 +48,8 @@ func (s *Service) Ping(ctx context.Context, instanceID, value string) (string, e
 
 func (s *Service) Kinds(ctx context.Context) ([]Kind, error) { return s.mgr.Kinds(), nil }
 
+func (s *Service) Summaries(ctx context.Context) ([]Summary, error) { return s.mgr.Summaries(), nil }
+
 func (s *Service) Create(ctx context.Context, kind string) error { return s.mgr.Create(kind) }
 
 func (s *Service) Activate(ctx context.Context, instanceID string) error {

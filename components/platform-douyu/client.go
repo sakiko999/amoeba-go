@@ -236,9 +236,30 @@ func resolveQualityStreams(ctx context.Context, sc *platform.ServiceContext, roo
 	return streams, nil
 }
 
-// resolveStreams 完整拉流:签名 → 列档位 + CDN → 逐档拉直链。
-// 首档失败整体报错;其余档失败跳过;multirates 为空时 rate=-1 兜底单流。
+func nonEmptyResolveCookie(info platform.ResolveInfo) *string {
+	if v := info.Cookie(); v != "" {
+		return &v
+	}
+	return nil
+}
+
+// resolveStreams 优先走 H5Play V1,失败后降级到 legacy homeH5Enc + getH5Play。
 func resolveStreams(ctx context.Context, sc *platform.ServiceContext, roomID string) ([]platform.Stream, error) {
+	return resolveStreamsWithCookie(ctx, sc, roomID, nil)
+}
+
+func resolveStreamsWithCookie(ctx context.Context, sc *platform.ServiceContext, roomID string, explicit *string) ([]platform.Stream, error) {
+	streams, v1Err := resolveStreamsV1(ctx, sc, roomID, explicit)
+	if v1Err == nil {
+		return streams, nil
+	}
+	sc.Log("douyu V1 fallback to legacy (room %s): %v", roomID, v1Err)
+	return resolveStreamsLegacy(ctx, sc, roomID)
+}
+
+// resolveStreamsLegacy 完整拉流:签名 → 列档位 + CDN → 逐档拉直链。
+// 首档失败整体报错;其余档失败跳过;multirates 为空时 rate=-1 兜底单流。
+func resolveStreamsLegacy(ctx context.Context, sc *platform.ServiceContext, roomID string) ([]platform.Stream, error) {
 	crptext, err := signPayload(ctx, sc, roomID)
 	if err != nil {
 		return nil, err

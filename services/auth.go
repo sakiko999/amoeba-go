@@ -8,6 +8,7 @@ import (
 	"mygo-host/components/platform-bili"
 	"mygo-host/components/platform-douban"
 	"mygo-host/components/platform-douyin"
+	"mygo-host/components/platform-douyu"
 	"mygo-host/components/platform-tmdb"
 	"mygo-host/components/platform-weibo"
 	"mygo-host/components/platform-xhs"
@@ -23,6 +24,7 @@ func LoginFlows() []login.Flow {
 		douyin.LoginFlow(),
 		douban.LoginFlow(),
 		bili.LoginFlow(),
+		douyu.LoginFlow(),
 	}
 }
 

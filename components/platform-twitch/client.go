@@ -8,11 +8,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"mygo-host/platform"
 )
+
+// ErrIntegrityRequired 指示 GQL 触发 client-integrity / 未认证拦截(401/403)。
+var ErrIntegrityRequired = errors.New("twitch gql 需要 client-integrity 校验(403/风控)")
 
 const (
 	webClientID    = "kimne78kx3ncx6brgo4mv6wki5h1ko"
@@ -25,8 +29,10 @@ const (
 var gqlURL = "https://gql.twitch.tv/gql"
 
 type gqlOptions struct {
-	throwOnErrors bool
-	clientID      string
+	throwOnErrors  bool
+	clientID       string
+	integrityToken string
+	authToken      string
 }
 
 type gqlErrorItem struct {
@@ -44,25 +50,39 @@ func twitchGQL[T any](ctx context.Context, sc *platform.ServiceContext, body any
 	if err != nil {
 		return zero, err
 	}
-	text, err := postGQL(ctx, sc, encoded, clientID)
+	text, err := postGQL(ctx, sc, encoded, clientID, opts)
 	if err != nil {
 		return zero, err
 	}
 	return decodeGQL[T](text, opts)
 }
 
-func postGQL(ctx context.Context, sc *platform.ServiceContext, encoded []byte, clientID string) (string, error) {
+func postGQL(ctx context.Context, sc *platform.ServiceContext, encoded []byte, clientID string, opts gqlOptions) (string, error) {
+	headers := map[string]string{
+		"client-id":    clientID,
+		"content-type": "application/json",
+	}
+	if opts.integrityToken != "" {
+		headers["client-integrity"] = opts.integrityToken
+	}
+	if opts.authToken != "" {
+		if strings.HasPrefix(opts.authToken, "OAuth ") {
+			headers["authorization"] = opts.authToken
+		} else {
+			headers["authorization"] = "OAuth " + opts.authToken
+		}
+	}
 	res, err := sc.HTTP.Do(ctx, platform.Request{
-		URL:    gqlURL,
-		Method: "POST",
-		Headers: map[string]string{
-			"client-id":    clientID,
-			"content-type": "application/json",
-		},
-		Body: string(encoded),
+		URL:     gqlURL,
+		Method:  "POST",
+		Headers: headers,
+		Body:    string(encoded),
 	})
 	if err != nil {
 		return "", err
+	}
+	if res.Status == 401 || res.Status == 403 {
+		return "", fmt.Errorf("twitch gql HTTP %d: %w", res.Status, ErrIntegrityRequired)
 	}
 	if res.Status < 200 || res.Status >= 300 {
 		return "", fmt.Errorf("twitch gql HTTP %d", res.Status)
@@ -82,6 +102,9 @@ func decodeGQL[T any](text string, opts gqlOptions) (T, error) {
 	}
 	hasData := len(envelope.Data) > 0 && !bytes.Equal(bytes.TrimSpace(envelope.Data), []byte("null"))
 	if message := firstErrorMessage(envelope.Errors); message != "" && (!hasData || opts.throwOnErrors) {
+		if strings.Contains(strings.ToLower(message), "integrity") {
+			return zero, fmt.Errorf("twitch gql (%s): %w", message, ErrIntegrityRequired)
+		}
 		return zero, fmt.Errorf("twitch gql: %s", message)
 	}
 	if !hasData {

@@ -38,55 +38,47 @@ func playerRequestBody(client map[string]any, videoID, cpn string) map[string]an
 
 // getAndroidPlayerResponse ANDROID_VR(免 poToken 直链;gapis + t/id 参数)。
 func getAndroidPlayerResponse(ctx context.Context, sc *platform.ServiceContext, videoID, visitorData string) (*playerResponse, error) {
-	client := map[string]any{
-		"clientName": "ANDROID_VR", "clientVersion": androidClientVersion,
-		"deviceMake": "Oculus", "deviceModel": "Quest 3", "androidSdkVersion": 32,
-		"osName": "Android", "osVersion": "12L", "hl": "en", "visitorData": visitorData,
-	}
-	url := fmt.Sprintf("%s/player?prettyPrint=false&t=%d&id=%s", youtubeiGapisV1, sc.NowMs(), videoID)
-	return fetchPlayerResponse(ctx, sc, url, playerRequestBody(client, videoID, generateCpn()), map[string]string{
-		"user-agent": androidUA, "X-Goog-Api-Format-Version": "2",
-	})
+	return fetchClientPlayerResponse(ctx, sc, innertubeClients["ANDROID_VR"], videoID, visitorData, nil)
 }
 
 func getWebPlayerResponse(ctx context.Context, sc *platform.ServiceContext, videoID, visitorData string) (*playerResponse, error) {
-	client := map[string]any{
-		"clientName": "WEB", "clientVersion": webClientVersion, "hl": "en", "visitorData": visitorData,
-	}
-	return fetchPlayerResponse(ctx, sc, youtubeiV1+"/player?prettyPrint=false", playerRequestBody(client, videoID, generateCpn()), map[string]string{
-		"user-agent": desktopChromeUA,
-		"referer":    "https://www.youtube.com/watch?v=" + videoID,
+	return fetchClientPlayerResponse(ctx, sc, innertubeClients["WEB"], videoID, visitorData, map[string]string{
+		"referer": "https://www.youtube.com/watch?v=" + videoID,
 	})
 }
 
 // getIosPlayerResponse IOS client(直播兜底:VR 无 hls 时用,分离音视频)。
 func getIosPlayerResponse(ctx context.Context, sc *platform.ServiceContext, videoID, visitorData string) (*playerResponse, error) {
-	client := map[string]any{
-		"clientName": "IOS", "clientVersion": iosClientVersion,
-		"deviceMake": "Apple", "deviceModel": iosDeviceModel, "hl": "en", "visitorData": visitorData,
-	}
-	url := fmt.Sprintf("%s/player?prettyPrint=false&t=%d&id=%s", youtubeiGapisV1, sc.NowMs(), videoID)
-	return fetchPlayerResponse(ctx, sc, url, playerRequestBody(client, videoID, generateCpn()), map[string]string{
-		"user-agent": iosUA, "X-Goog-Api-Format-Version": "2",
-	})
+	return fetchClientPlayerResponse(ctx, sc, innertubeClients["IOS"], videoID, visitorData, nil)
 }
 
 // visionosPlayerBody 导出供自检钉住形状:设备字段缺失会静默变成「不可播」。
 func visionosPlayerBody(videoID, visitorData, cpn string) map[string]any {
-	client := map[string]any{
-		"clientName": "VISIONOS", "clientVersion": visionosClientVersion,
-		"deviceMake": "Apple", "deviceModel": visionosDeviceModel,
-		"osName": "visionOS", "osVersion": visionosOSVersion,
-		"hl": "en", "gl": "US", "visitorData": visitorData,
-	}
-	return playerRequestBody(client, videoID, cpn)
+	return playerRequestBody(innertubeClients["VISIONOS"].contextClient(visitorData), videoID, cpn)
 }
 
 func getVisionosPlayerResponse(ctx context.Context, sc *platform.ServiceContext, videoID, visitorData string) (*playerResponse, error) {
-	url := fmt.Sprintf("%s/player?prettyPrint=false&t=%d&id=%s", youtubeiGapisV1, sc.NowMs(), videoID)
-	return fetchPlayerResponse(ctx, sc, url, visionosPlayerBody(videoID, visitorData, generateCpn()), map[string]string{
-		"user-agent": visionosUA, "X-Goog-Api-Format-Version": "2",
-	})
+	return fetchClientPlayerResponse(ctx, sc, innertubeClients["VISIONOS"], videoID, visitorData, nil)
+}
+
+func fetchClientPlayerResponse(
+	ctx context.Context,
+	sc *platform.ServiceContext,
+	spec innertubeClientSpec,
+	videoID, visitorData string,
+	extraHeaders map[string]string,
+) (*playerResponse, error) {
+	reqURL := spec.endpoint + "/player?prettyPrint=false"
+	headers := map[string]string{"user-agent": spec.userAgent}
+	if spec.apiFormatV2 {
+		reqURL = fmt.Sprintf("%s/player?prettyPrint=false&t=%d&id=%s", spec.endpoint, sc.NowMs(), videoID)
+		headers["X-Goog-Api-Format-Version"] = "2"
+	}
+	for k, v := range extraHeaders {
+		headers[k] = v
+	}
+	body := playerRequestBody(spec.contextClient(visitorData), videoID, generateCpn())
+	return fetchPlayerResponse(ctx, sc, reqURL, body, headers)
 }
 
 // generateCpn 随机 cpn(content playback nonce,13 位 base64url)。

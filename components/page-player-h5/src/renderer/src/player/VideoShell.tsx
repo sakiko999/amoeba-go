@@ -17,11 +17,13 @@ import { DanmakuLayer } from "./danmaku/DanmakuLayer.tsx"
 import { useMediaTime } from "./hooks/mediaClock.ts"
 import { useAutoHideControls } from "./hooks/useAutoHideControls.ts"
 import { useContainerInteractions } from "./hooks/useContainerInteractions.ts"
+import type { QualityOption } from "./hooks/useStreamSelection.ts"
 import { bindFullscreen, type FullscreenApi, useVideoElement } from "./hooks/useVideoElement.ts"
 import { SpinnerIcon } from "./icons.tsx"
 import { PlayerControls, type PlayerMode } from "./PlayerControls.tsx"
 import { PlayerStatsOverlay } from "./PlayerStatsOverlay.tsx"
 import type { EngineStats } from "./stats.ts"
+import { PlayerMenuHoverProvider } from "./ui/Menu.tsx"
 import { PlayerContainerProvider, setPlayerContainer } from "./ui/PlayerContainer.tsx"
 import { PlayOverlay } from "./ui/PlayOverlay.tsx"
 import { VideoContextMenu } from "./ui/VideoContextMenu.tsx"
@@ -34,6 +36,7 @@ export function VideoShell({
   autoPlay = false,
   qualityOptions,
   activeQuality,
+  activeQualityLabel,
   onQuality,
   onMediaError,
   danmaku,
@@ -43,6 +46,7 @@ export function VideoShell({
   mode,
   theater,
   hideStats,
+  suspended = false,
   slots,
 }: {
   videoRef: React.RefObject<HTMLVideoElement | null>
@@ -53,9 +57,10 @@ export function VideoShell({
   src?: string
   /** 自动起播:起播瞬间不闪大播放键。 */
   autoPlay?: boolean
-  qualityOptions: { rate: number; quality: string }[]
-  activeQuality?: number
-  onQuality: (rate: number) => void
+  qualityOptions: QualityOption[]
+  activeQuality?: string
+  activeQualityLabel?: string
+  onQuality: (key: string) => void
   /** 原生 video 加载失败(403/断流/格式不支持)上报——让 PlayableMedia 弹 playError UI。 */
   onMediaError?: (code: number | undefined, msg: string) => void
   /** 弹幕流(随 resolve 结果附带;无弹幕平台 undefined 不渲染层)。 */
@@ -72,6 +77,8 @@ export function VideoShell({
   theater?: { on: boolean; toggle: () => void }
   /** 隐藏统计信息面板(小窗形态:只有帧 chrome,面板会盖住画面且无处关闭)。 */
   hideStats?: boolean
+  /** 非激活 tab 挂起:暂停弹幕/统计轮询/加载动画/高频时间同步。 */
+  suspended?: boolean
   /**
    * 插槽(P0a-1):宿主的扩展点,默认实现保持现有视觉。
    *   - topBar:画面顶部条(标题/章节/返回),叠在画面与控件之间;
@@ -94,7 +101,7 @@ export function VideoShell({
   const [aspect, setAspect] = useState(16 / 9)
   // 宿主声明了模式就交给它(条目 kind 比媒体元数据可靠);未声明才回退 duration。
   const explicitLive = mode === undefined ? undefined : mode === "live"
-  const { state, ops, clock } = useVideoElement(videoRef, isStreaming, onMediaError, explicitLive)
+  const { state, ops, clock } = useVideoElement(videoRef, isStreaming, onMediaError, explicitLive, suspended)
   const { showControls, showSpinner, poke, hide, hover, leave } = useAutoHideControls(state)
   const [fullscreenState, setFullscreenState] = useState<FullscreenApi>({
     isFullscreen: false,
@@ -163,6 +170,13 @@ export function VideoShell({
   const showBigPlay = !autoPlay && !state.started && state.paused && !state.ended && !state.waiting && atStart
   const showPausedOverlay = state.paused && !showBigPlay && !state.ended && state.started
 
+  const fallbackQuality = stats?.height ? `${stats.height}p` : undefined
+  const resolvedQuality =
+    activeQualityLabel ??
+    qualityOptions.find((q) => q.key === activeQuality)?.quality ??
+    qualityOptions[0]?.quality ??
+    fallbackQuality
+
   // 画面框按视频比例居中；控件和弹幕仍是舞台级 absolute 层。
   // 用容器单位而不是视口单位：媒体框跟随播放器自身的黑底舞台尺寸缩放。
   const mediaWidth = `min(100cqw, calc(100cqh * ${aspect.toFixed(4)} - 0.5px))`
@@ -213,9 +227,17 @@ export function VideoShell({
 
         {/* 弹幕层:video 之上、控件之下。有 timeMs 的按 currentTime 窗口发射(点播),
           无 timeMs 的实时追加(live);点播暂停冻结,live 暂停照收。 */}
-        {danmaku && <DanmakuLayer danmaku={danmaku} clock={clock} live={state.live} paused={state.paused} />}
+        {danmaku && (
+          <DanmakuLayer
+            danmaku={danmaku}
+            clock={clock}
+            live={state.live}
+            paused={state.paused}
+            suspended={suspended}
+          />
+        )}
 
-        {showSpinner && (
+        {showSpinner && !suspended && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20">
             <SpinnerIcon className="h-12 w-12 animate-spin text-white/80" />
           </div>
@@ -234,7 +256,9 @@ export function VideoShell({
             stats={stats}
             sessionStartedAt={sessionStartedAt}
             live={explicitLive}
-            quality={qualityOptions.find((q) => q.rate === activeQuality)?.quality}
+            quality={resolvedQuality}
+            suspended={suspended}
+            onClose={() => setShowStats(false)}
           />
         ) : null}
 
@@ -264,21 +288,25 @@ export function VideoShell({
             onMouseEnter={hover}
             onMouseLeave={leave}
           >
-            {slots?.controls ?? (
-              <PlayerControls
-                state={state}
-                ops={ops}
-                clock={clock}
-                fullscreen={fullscreenState}
-                qualityOptions={qualityOptions}
-                activeQuality={activeQuality}
-                onQuality={onQuality}
-                danmakuControl={danmakuControl}
-                mode={mode}
-                theater={theater}
-                container={portalContainer}
-              />
-            )}
+            <PlayerMenuHoverProvider onHoverChange={(hovering) => (hovering ? hover() : leave())}>
+              {slots?.controls ?? (
+                <PlayerControls
+                  state={state}
+                  ops={ops}
+                  clock={clock}
+                  fullscreen={fullscreenState}
+                  qualityOptions={qualityOptions}
+                  activeQuality={activeQuality}
+                  activeQualityLabel={activeQualityLabel}
+                  fallbackQuality={fallbackQuality}
+                  onQuality={onQuality}
+                  danmakuControl={danmakuControl}
+                  mode={mode}
+                  theater={theater}
+                  container={portalContainer}
+                />
+              )}
+            </PlayerMenuHoverProvider>
           </div>
         </div>
       </div>

@@ -52,6 +52,9 @@ type Flow struct {
 	Open      func(ctx context.Context, env *Env, bp platform.BrowserPage) (qr string, already bool, err error)
 	PollCheck func(ctx context.Context, env *Env, sess *Session, cookies map[string]string) (done bool, user string)
 	UserHint  func(cookies map[string]string) string
+	// RefreshInterval 与 Refresh 可选:超过间隔后后台静默续期主站 cookie。
+	RefreshInterval time.Duration
+	Refresh         func(ctx context.Context, env *Env, cookies map[string]string) (map[string]string, error)
 }
 
 func (f Flow) LoggedIn(cookies map[string]string) bool {

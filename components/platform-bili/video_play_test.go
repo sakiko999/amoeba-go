@@ -142,3 +142,13 @@ func TestResolveCidMissing(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestResolveVideoPlayEmptyDashAndDurlError(t *testing.T) {
+	emptyPlayurl := `{"code":0,"data":{"accept_quality":[80],"accept_description":["1080P"],"dash":null,"durl":[]}}`
+	fs := &fakeServer{respond: playurlResponder(emptyPlayurl)}
+	c := newClient(newTestContext(t, fs, testNow))
+	streams, err := c.resolveVideoPlay(context.Background(), "BV1xx411c7mD", platform.ResolveInfo{})
+	if err == nil {
+		t.Fatalf("expected error when both dash and durl are empty, got %+v", streams)
+	}
+}

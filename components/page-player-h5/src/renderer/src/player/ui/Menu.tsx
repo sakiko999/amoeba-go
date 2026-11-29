@@ -9,7 +9,19 @@
  */
 
 import * as DropdownMenu from "radix-ui/dropdown-menu"
-import { type ReactNode, useEffect, useRef } from "react"
+import { createContext, type ReactNode, useContext, useEffect, useRef } from "react"
+
+const MenuHoverContext = createContext<((hovering: boolean) => void) | null>(null)
+
+export function PlayerMenuHoverProvider({
+  onHoverChange,
+  children,
+}: {
+  onHoverChange: (hovering: boolean) => void
+  children: ReactNode
+}) {
+  return <MenuHoverContext.Provider value={onHoverChange}>{children}</MenuHoverContext.Provider>
+}
 
 /**
  * 弹窗视觉与交互 = B 站播放器实测(2026-11-01,打开态 computed style):
@@ -34,6 +46,7 @@ export function PlayerMenu({
   side = "top",
   align = "center",
   contentClassName,
+  onMenuHoverChange,
   children,
 }: {
   open: boolean
@@ -45,11 +58,24 @@ export function PlayerMenu({
   align?: "start" | "center" | "end"
   /** 菜单宽度等(B 站:倍速 70px / 清晰度 169px)。 */
   contentClassName?: string
+  onMenuHoverChange?: (hovering: boolean) => void
   children: ReactNode
 }) {
   // hover 触发(B 站行为):进入按钮即开;离开按钮/菜单 150ms 后关(留出跨过
   // 8px 间隙的时间)。点击仍走 Radix 的切档,键盘(Enter/方向键)不受影响。
   const closeTimer = useRef<number | null>(null)
+  const openedByHoverAt = useRef(0)
+  const pointerDownOnTrigger = useRef(false)
+  const hoveringContent = useRef(false)
+  const ctxHover = useContext(MenuHoverContext)
+
+  const syncHover = (hovering: boolean) => {
+    if (hoveringContent.current === hovering) return
+    hoveringContent.current = hovering
+    onMenuHoverChange?.(hovering)
+    ctxHover?.(hovering)
+  }
+
   const cancelClose = () => {
     if (closeTimer.current !== null) {
       window.clearTimeout(closeTimer.current)
@@ -58,7 +84,10 @@ export function PlayerMenu({
   }
   const openNow = () => {
     cancelClose()
-    if (!open) onOpenChange(true)
+    if (!open) {
+      openedByHoverAt.current = Date.now()
+      onOpenChange(true)
+    }
   }
   const closeSoon = () => {
     cancelClose()
@@ -67,15 +96,42 @@ export function PlayerMenu({
       onOpenChange(false)
     }, 150)
   }
-  useEffect(() => cancelClose, [])
+  useEffect(() => {
+    if (!open) syncHover(false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
+  useEffect(() => {
+    return () => {
+      cancelClose()
+      syncHover(false)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const handleOpenChange = (next: boolean) => {
+    if (!next && pointerDownOnTrigger.current) {
+      pointerDownOnTrigger.current = false
+      // hover 刚打开菜单时紧接着点触发按钮，不反手把菜单关掉
+      if (Date.now() - openedByHoverAt.current < 350) return
+    }
+    pointerDownOnTrigger.current = false
+    onOpenChange(next)
+  }
 
   return (
     // modal={false}:hover 打开的菜单不能用 Radix 的模态语义（会给 body 加
     // pointer-events:none，鼠标一移出触发块就收不到 mouseleave → 开/关抖动，
     // 且打开期间播放器其它控件全点不动）。
-    <DropdownMenu.Root open={open} onOpenChange={onOpenChange} modal={false}>
+    <DropdownMenu.Root open={open} onOpenChange={handleOpenChange} modal={false}>
       <DropdownMenu.Trigger asChild>
-        <span className="inline-flex" onMouseEnter={openNow} onMouseLeave={closeSoon}>
+        <span
+          className="inline-flex"
+          onMouseEnter={openNow}
+          onMouseLeave={closeSoon}
+          onPointerDown={() => {
+            pointerDownOnTrigger.current = true
+          }}
+        >
           {trigger}
         </span>
       </DropdownMenu.Trigger>
@@ -84,8 +140,17 @@ export function PlayerMenu({
           side={side}
           align={align}
           sideOffset={8}
-          onMouseEnter={openNow}
-          onMouseLeave={closeSoon}
+          onMouseEnter={() => {
+            openNow()
+            syncHover(true)
+          }}
+          onMouseLeave={() => {
+            closeSoon()
+            syncHover(false)
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
           className={[PLAYER_MENU_CONTENT_CLS, contentClassName].filter(Boolean).join(" ")}
         >
           {children}
@@ -112,12 +177,18 @@ export function PlayerMenuItem({
 }) {
   return (
     <DropdownMenu.Item
+      aria-checked={active}
       onSelect={onSelect}
-      className={`${PLAYER_MENU_ITEM_CLS} ${align === "start" ? "justify-start px-3" : "justify-center"} ${
-        size === "sm" ? "text-xs" : "text-[14px]"
-      } ${active ? "text-[#00aeec]" : "text-white"}`}
+      className={`${PLAYER_MENU_ITEM_CLS} ${
+        align === "start" ? "justify-start gap-1.5 px-3" : "justify-center gap-1 px-2"
+      } ${size === "sm" ? "text-xs" : "text-[14px]"} ${
+        active ? "bg-white/10 font-medium text-[#00aeec]" : "text-white"
+      }`}
     >
-      {children}
+      <span aria-hidden="true" className="inline-flex w-3.5 shrink-0 justify-center text-[11px]">
+        {active ? "✓" : ""}
+      </span>
+      <span className="truncate">{children}</span>
     </DropdownMenu.Item>
   )
 }

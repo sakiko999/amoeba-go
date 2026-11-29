@@ -14,7 +14,7 @@ import {
   injectIntoHtmlText,
   readVendorManifest,
   type VendorManifest,
-} from "../../web/page-vendor/scripts/import-map";
+} from "../../web/page-vendor/scripts/import-map.ts";
 
 const SHARED_EXTERNAL = [
   "react",
@@ -28,7 +28,7 @@ const SHARED_EXTERNAL = [
 const vendorManifest =
   process.env.PAGE_VENDOR_EXTERNAL === "1"
     ? readVendorManifest(
-        resolve(__dirname, "..", "..", "web", "page-vendor", "out", "dist", "manifest.json"),
+        resolve(import.meta.dirname, "..", "..", "web", "page-vendor", "out", "dist", "manifest.json"),
       )
     : undefined;
 
@@ -50,10 +50,10 @@ export default defineConfig({
   build: {
     // 直接产出组件包结构(out/page/renderer + component.json),宿主 pages 目录
     // 指向 out/ 即可,不需要单独的投影/同步步骤
-    outDir: resolve(__dirname, "out/page/renderer"),
+    outDir: resolve(import.meta.dirname, "out/page/renderer"),
     emptyOutDir: true,
     rollupOptions: {
-      input: resolve(__dirname, "src/renderer/index.html"),
+      input: resolve(import.meta.dirname, "src/renderer/index.html"),
       ...(vendorManifest !== undefined ? { external: SHARED_EXTERNAL } : {}),
     },
   },

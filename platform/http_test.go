@@ -47,3 +47,21 @@ func TestGetBytesPreservesPNG(t *testing.T) {
 		t.Fatalf("PNG 字节被改写: got %x, want %x", got, payload)
 	}
 }
+
+func TestHostClientPreservesDateHeader(t *testing.T) {
+	const wantDate = "Sun, 29 Nov 2026 13:00:00 GMT"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Date", wantDate)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer server.Close()
+
+	res, err := NewHostClient().Do(context.Background(), Request{URL: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Headers["date"] != wantDate {
+		t.Fatalf("Headers[\"date\"] = %q, want %q", res.Headers["date"], wantDate)
+	}
+}

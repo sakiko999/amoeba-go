@@ -93,6 +93,13 @@ func (c *client) fetchBiliRoom(ctx context.Context, roomID string, cookie *strin
 	if v := ri["room_id"]; v != nil {
 		realRoomID = platform.JSString(v)
 	}
+	author := &platform.Author{Name: platform.JSString(baseInfo["uname"])}
+	if face := platform.JSString(baseInfo["face"]); face != "" {
+		author.Avatar = platform.Str(face)
+	}
+	if uid := platform.JSString(ri["uid"]); uid != "" && uid != "0" {
+		author.Handle = platform.Str(uid)
+	}
 	item := platform.Item{
 		ID:         "bilibili:" + realRoomID,
 		SourceID:   "bili:live",
@@ -100,7 +107,7 @@ func (c *client) fetchBiliRoom(ctx context.Context, roomID string, cookie *strin
 		Title:      platform.JSString(ri["title"]),
 		URL:        platform.Str(liveBase + "/" + realRoomID),
 		Thumbnail:  platform.Str(platform.JSString(ri["cover"])),
-		Author:     &platform.Author{Name: platform.JSString(baseInfo["uname"])},
+		Author:     author,
 		Platform:   "bilibili",
 		RoomID:     platform.Str(realRoomID),
 		LiveStatus: liveStatusPtr(jnum(ri["live_status"]) == 1),

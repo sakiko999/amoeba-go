@@ -15,6 +15,7 @@ import (
 	live "mygo-host/components/service-live"
 	"mygo-host/components/service-player"
 	"mygo-host/components/service-profile"
+	"mygo-host/components/service-subscriptions"
 	"mygo-host/registry"
 )
 
@@ -67,6 +68,9 @@ var ProfileOpen = mygo.NewEvent[profile.ProfileTarget]("profile.open")
 
 // LiveOpen 在复用同平台分区列表 tab 换目标时广播（页面按 instanceId 过滤）。
 var LiveOpen = mygo.NewEvent[live.Target]("live.open")
+
+// SubscriptionsChanged 在订阅实体集合或直播状态更新时广播到全部 webview 页面。
+var SubscriptionsChanged = mygo.NewEvent[[]subscriptions.Entity]("subscriptions.changed")
 
 type entry struct {
 	instanceID string
@@ -163,10 +167,23 @@ func (m *Manager) Start() error {
 	return nil
 }
 
-// Create 打开一个页面组件的新 tab：独立 session、独立 webview，创建即激活。
+// Create 打开页面组件 tab：若已存在同 kind 的 tab 则直接定位激活，避免重复打开。
 func (m *Manager) Create(kind string) error {
+	if id := m.findKind(kind); id != "" {
+		m.Activate(id)
+		return nil
+	}
 	_, err := m.create(kind, "", nil)
 	return err
+}
+
+func (m *Manager) findKind(kind string) string {
+	for _, id := range m.order {
+		if e := m.entries[id]; e != nil && e.kind == kind {
+			return id
+		}
+	}
+	return ""
 }
 
 // create 是 Create 与 OpenPlayerH5 的公共创建路径；title 为空时取组件名。
@@ -373,11 +390,13 @@ func (m *Manager) LiveTarget(instanceID string) (live.Target, bool) {
 }
 
 func (m *Manager) Activate(instanceID string) {
-	if _, ok := m.entries[instanceID]; !ok {
+	if _, ok := m.entries[instanceID]; !ok || m.active == instanceID {
 		return
 	}
 	m.active = instanceID
-	m.win.Invalidate()
+	if m.win != nil {
+		m.win.Invalidate()
+	}
 	m.emitChanged()
 }
 
@@ -518,7 +537,18 @@ func (m *Manager) applyTheme() {
 }
 
 func (m *Manager) emitChanged() {
+	if m.win == nil {
+		return
+	}
 	TabsChanged.Emit(m.win, m.Summaries())
+}
+
+// EmitSubscriptionsChanged 向主窗口全部页面广播最新的已订阅实体快照。
+func (m *Manager) EmitSubscriptionsChanged(list []subscriptions.Entity) {
+	if m.win == nil {
+		return
+	}
+	SubscriptionsChanged.Emit(m.win, list)
 }
 
 func (m *Manager) Summaries() []Summary {

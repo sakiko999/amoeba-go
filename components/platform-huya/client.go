@@ -24,6 +24,10 @@ const (
 	uaDesktop = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36"
 
 	// playUA HLS CDN 只认这条播放器 UA(浏览器 UA 回 403)。
+	// 若 CDN 仍回 403,按以下顺序排查(参考 dart_simple_live / biliup):
+	// 1) 确认播放请求头原样透传 playUA 与 referer(m.huya.com);
+	// 2) 检查 antiCode 参数 wsTime/fm/wsSecret 时效性与 ctype/t 字段(如 web/pc 与 0/100 匹配);
+	// 3) 若 profileRoom 返回新版本 antiCode 字段结构,核对 sHlsUrl/sFlvAntiCode 拼接。
 	playUA = "HYSDK(Windows, 30000002)_APP(pc_exe&7060000&official)_SDK(trans&2.32.3.5646)"
 )
 

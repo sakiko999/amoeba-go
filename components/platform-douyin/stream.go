@@ -33,18 +33,31 @@ func resolveLiveStreams(ctx context.Context, sc *platform.ServiceContext, webRID
 		return nil, errors.New("douyin: 缺少直播间 id")
 	}
 	var enterRes *enterResponse
+	enterStart := sc.NowMs()
 	if room, err := fetchRoom(ctx, sc, id); err != nil {
-		sc.Log("douyin enter API 失败: %v", err)
+		sc.Log("douyin [tier=enter room=%s ms=%d] 失败: %v", id, sc.NowMs()-enterStart, err)
 	} else {
 		enterRes = &room
-		if streams := parseStreams(room.room().StreamURL); len(streams) > 0 {
+		streams := parseStreams(room.room().StreamURL)
+		sc.Log("douyin [tier=enter room=%s ms=%d] streams=%d", id, sc.NowMs()-enterStart, len(streams))
+		if len(streams) > 0 {
 			return streams, nil
 		}
 	}
-	if streams := resolveReflowStreams(ctx, sc, id, enterRes); len(streams) > 0 {
+	reflowStart := sc.NowMs()
+	streams := resolveReflowStreams(ctx, sc, id, enterRes)
+	sc.Log("douyin [tier=reflow room=%s ms=%d] streams=%d", id, sc.NowMs()-reflowStart, len(streams))
+	if len(streams) > 0 {
 		return streams, nil
 	}
-	return resolveFromHTML(ctx, sc, id)
+	htmlStart := sc.NowMs()
+	streams, htmlErr := resolveFromHTML(ctx, sc, id)
+	if htmlErr != nil {
+		sc.Log("douyin [tier=html room=%s ms=%d] 失败: %v", id, sc.NowMs()-htmlStart, htmlErr)
+		return nil, htmlErr
+	}
+	sc.Log("douyin [tier=html room=%s ms=%d] streams=%d", id, sc.NowMs()-htmlStart, len(streams))
+	return streams, nil
 }
 
 // parseStreams stream_url → 可播流(level 降序;stream_data 有效走 SDK 路径)。
@@ -185,13 +198,14 @@ func decodeSDKStreamData(raw string) (sdkStreamData, bool) {
 	return data, true
 }
 
-// filterPlayable 丢弃 IPv6 主机的流(TS filterPlayable)。
+// filterPlayable 丢弃 IPv6 主机流与 reflow 回放占位流(rtm_expr_tag=reflow_room_info)。
 func filterPlayable(streams []platform.Stream) []platform.Stream {
 	out := streams[:0]
 	for _, stream := range streams {
-		if !ipv6HostRe.MatchString(stream.URL) {
-			out = append(out, stream)
+		if ipv6HostRe.MatchString(stream.URL) || strings.Contains(stream.URL, "rtm_expr_tag=reflow_room_info") {
+			continue
 		}
+		out = append(out, stream)
 	}
 	return out
 }

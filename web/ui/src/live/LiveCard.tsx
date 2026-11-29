@@ -1,18 +1,16 @@
-/** 直播间卡片：热门与分区共用，点击进入主播主页，主按钮直接播放。 */
+/** 直播间卡片：角落品牌光晕 + MediaCover + 直播状态 + 直接播放/主页操作。 */
 
-import { Badge, Button } from "@demo/ui";
-import { Play } from "lucide-react";
+import { useState, type ReactElement } from "react";
+import { Play, Users } from "lucide-react";
 import { platformColor, platformName } from "platform-icons";
-import { useState } from "react";
+import { Button } from "../components/ui/button";
+import {
+  formatCompactCount,
+  LiveStatusBadge,
+  MediaCover,
+} from "../patterns";
 import { openProfile, play } from "./api";
 import type { FeedItem } from "./types";
-
-function formatCount(value: number): string {
-  if (value >= 10000) {
-    return `${(value / 10000).toFixed(1).replace(/\.0$/, "")}万`;
-  }
-  return String(value);
-}
 
 export function LiveCard({
   item,
@@ -22,15 +20,12 @@ export function LiveCard({
   item: FeedItem;
   namespace: string;
   label?: string;
-}): React.ReactElement {
-  const [imgFailed, setImgFailed] = useState(false);
+}): ReactElement {
   const [error, setError] = useState<string | null>(null);
   const name = platformName(namespace, label);
+  const color = platformColor(namespace);
   const image = item.thumbnail ?? item.author?.avatar;
-  const meta = [
-    item.author?.name,
-    item.online !== undefined ? `${formatCount(item.online)} 人气` : undefined,
-  ].filter((part): part is string => part !== undefined);
+
   const actions = [
     { run: () => play(item, namespace), label: "进入直播间", show: item.url !== undefined },
     { run: () => openProfile(item, namespace), label: "主页", show: true },
@@ -46,68 +41,66 @@ export function LiveCard({
   };
 
   return (
-    <article className="flex w-full flex-col gap-2 rounded-xl border bg-card p-3">
+    <article className="group relative flex w-full flex-col gap-3 overflow-hidden rounded-2xl border border-border/80 bg-card/90 p-3.5 shadow-xs transition-all hover:border-border hover:shadow-md">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-12 -right-12 size-32 rounded-full opacity-15 blur-2xl transition-opacity duration-300 group-hover:opacity-35"
+        style={{
+          background: `radial-gradient(circle, ${color}, transparent 70%)`,
+        }}
+      />
+
       <button
         type="button"
         onClick={() => void runAction(() => openProfile(item, namespace))}
-        className="flex w-full gap-3 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-primary"
+        className="relative flex w-full gap-3.5 rounded-xl text-left focus-visible:outline-2 focus-visible:outline-primary"
       >
-        <div className="relative aspect-video w-40 shrink-0 overflow-hidden rounded-lg bg-accent">
-          {image !== undefined && !imgFailed ? (
-            <img
-              src={image}
-              alt=""
-              loading="lazy"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              className="size-full object-cover"
-              onError={() => setImgFailed(true)}
-            />
-          ) : (
-            <div
-              className="flex size-full items-center justify-center text-xl font-bold text-white/90"
-              style={{ backgroundColor: platformColor(namespace) }}
-            >
-              {name.slice(0, 1)}
-            </div>
-          )}
-          {item.liveStatus === "live" && (
-            <span className="absolute top-1.5 left-1.5 flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-medium text-white">
-              <span className="size-1.5 animate-pulse rounded-full bg-red-500" />
-              直播中
-            </span>
-          )}
-        </div>
+        <MediaCover
+          src={image}
+          fallbackText={name}
+          accentColor={color}
+          liveStatus={item.liveStatus}
+          showPlayOverlay={item.url !== undefined}
+          className="w-36 shrink-0 sm:w-40"
+        />
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <span className="line-clamp-2 text-sm font-medium">{item.title}</span>
-          {meta.length > 0 && (
-            <span className="line-clamp-1 text-xs text-muted-foreground">
-              {meta.join(" · ")}
-            </span>
-          )}
+          <span className="line-clamp-2 text-sm font-semibold leading-snug">
+            {item.title}
+          </span>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            {item.author?.name !== undefined && item.author.name !== "" && (
+              <span className="truncate font-medium text-foreground/85">
+                {item.author.name}
+              </span>
+            )}
+            {item.online !== undefined && (
+              <span className="inline-flex items-center gap-1 tabular-nums">
+                <Users className="size-3" />
+                {formatCompactCount(item.online)}
+              </span>
+            )}
+          </div>
         </div>
       </button>
-      <div className="flex items-center justify-between gap-2">
+
+      <div className="relative flex items-center justify-between gap-2 border-t border-border/50 pt-2.5">
         <div className="flex gap-1.5">
           {actions.map((action) => (
             <Button
               key={action.label}
-              variant="outline"
+              variant={action.label === "进入直播间" ? "secondary" : "outline"}
               size="sm"
-              className="h-7 px-2 text-xs"
+              className="h-7 gap-1 rounded-xl px-2.5 text-xs"
               onClick={() => void runAction(action.run)}
             >
-              {action.label === "进入直播间" ? <Play className="size-3.5" /> : null}
+              {action.label === "进入直播间" ? <Play className="size-3" /> : null}
               {action.label}
             </Button>
           ))}
         </div>
-        {item.liveStatus === "offline" ? (
-          <Badge variant="outline" className="text-muted-foreground">未开播</Badge>
-        ) : null}
+        {item.liveStatus === "offline" && <LiveStatusBadge status="offline" />}
       </div>
-      {error !== null && <p className="line-clamp-1 text-xs text-red-500">{error}</p>}
+      {error !== null && <p className="relative line-clamp-1 text-xs text-destructive">{error}</p>}
     </article>
   );
 }
-

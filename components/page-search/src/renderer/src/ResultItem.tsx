@@ -1,173 +1,175 @@
 /**
- * 单条结果：缩略图（无图/加载失败回退平台色块）+ 标题 + 次行（作者/人气/房号）
- * + 直播状态徽标。整卡点击：直播结果（主播房间）与 entity 搜索命中的用户/
- * 频道进个人主页，Apple 播客打开节目页，视频结果直接播放。失败都在卡内显示。
+ * 单条搜索结果卡片：角落品牌光晕 + MediaCover + 直播状态 + 作者直达主页。
+ * 主操作按钮与作者直达按钮并列，避免 button 嵌套。
  */
 
-import { useState } from "react";
-import { Badge } from "@demo/ui";
+import { useState, type ReactElement } from "react";
+import {
+  Button,
+  formatCompactCount,
+  LiveStatusBadge,
+  MediaCover,
+} from "@demo/ui";
+import { Check, Plus, Users } from "lucide-react";
 import { PlatformIcon, platformColor } from "platform-icons";
 import {
+  matchSubscribed,
   openExternal,
   openProfile,
   play,
+  subscribeItem,
+  unsubscribe,
   type Item,
+  type SubscribedEntity,
 } from "./api";
 import { platformName } from "./platforms";
-
-function formatCount(n: number): string {
-  if (n >= 10000) return `${(n / 10000).toFixed(1).replace(/\.0$/, "")}万`;
-  return String(n);
-}
-
-function LiveBadge({ item }: { item: Item }): React.ReactElement | null {
-  if (item.liveStatus !== "live" && item.liveStatus !== "offline") return null;
-  return item.liveStatus === "live" ? (
-    <Badge className="gap-1 bg-red-500/15 text-red-500 hover:bg-red-500/15">
-      <span className="size-1.5 animate-pulse rounded-full bg-current" />
-      直播中
-    </Badge>
-  ) : (
-    <Badge variant="outline" className="text-muted-foreground">
-      未开播
-    </Badge>
-  );
-}
 
 interface ResultItemProps {
   item: Item;
   namespace: string;
   label?: string;
+  subscriptions: SubscribedEntity[];
 }
 
 export function ResultItem({
   item,
   namespace,
   label,
-}: ResultItemProps): React.ReactElement {
-  const [imgFailed, setImgFailed] = useState(false);
-  const [playError, setPlayError] = useState<string | null>(null);
-  const [profileError, setProfileError] = useState<string | null>(null);
-  const [externalError, setExternalError] = useState<string | null>(null);
+  subscriptions,
+}: ResultItemProps): ReactElement {
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [subBusy, setSubBusy] = useState(false);
+  const matchedSub = matchSubscribed(subscriptions, namespace, item);
   const canPlay = item.url !== undefined && item.url !== "";
-  // 直播结果（主播房间）整卡进个人主页（主页里有直播间/回看与进入直播间），
-  // 视频结果保持直接播放
   const isLive = item.liveStatus === "live" || item.liveStatus === "offline";
-  // Apple 播客没有 Profile 面;entity 命中打开节目页,其余实体进主页。
   const isApple = namespace === "apple";
   const isEntity = !isApple;
   const externalURL = entityPageURL(item);
-  const onPlay = (): void => {
-    if (!canPlay) return;
-    setPlayError(null);
-    play(item, namespace).catch((e: unknown) => {
-      setPlayError(e instanceof Error ? e.message : String(e));
+  const clickable = isLive || isEntity || canPlay || externalURL !== null;
+
+  const runAction = (task: () => Promise<void>): void => {
+    setActionError(null);
+    task().catch((e: unknown) => {
+      setActionError(e instanceof Error ? e.message : String(e));
     });
   };
-  const onOpenProfile = (): void => {
-    setProfileError(null);
-    openProfile(item, namespace).catch((e: unknown) => {
-      setProfileError(e instanceof Error ? e.message : String(e));
-    });
-  };
-  const onOpenExternal = (): void => {
-    if (externalURL === null) return;
-    setExternalError(null);
-    openExternal(externalURL).catch((e: unknown) => {
-      setExternalError(e instanceof Error ? e.message : String(e));
-    });
-  };
+
   const onCard = (): void => {
-    if (isLive || isEntity) onOpenProfile();
-    else if (isApple) onOpenExternal();
-    else onPlay();
+    if (isLive || isEntity) runAction(() => openProfile(item, namespace));
+    else if (isApple && externalURL !== null) runAction(() => openExternal(externalURL));
+    else if (canPlay) runAction(() => play(item, namespace));
   };
+
+  const toggleSubscribe = async (): Promise<void> => {
+    setSubBusy(true);
+    setActionError(null);
+    try {
+      if (matchedSub !== undefined) {
+        await unsubscribe(matchedSub.key);
+      } else {
+        await subscribeItem(namespace, item);
+      }
+    } catch (e: unknown) {
+      setActionError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSubBusy(false);
+    }
+  };
+
   const color = platformColor(namespace);
   const name = platformName(namespace, label);
   const authorName = item.author?.name ?? "";
-  const meta: string[] = [];
-  if (item.online !== undefined) meta.push(`${formatCount(item.online)} 人气`);
-  if (item.roomId !== undefined && item.roomId !== "") {
-    meta.push(`房号 ${item.roomId}`);
-  }
   const image =
     item.thumbnail !== undefined && item.thumbnail !== ""
       ? item.thumbnail
       : item.author?.avatar;
-  const clickable = isLive || isEntity || canPlay || externalURL !== null;
-  const cls =
-    "flex w-full flex-col gap-2 rounded-xl border bg-card p-3 text-left transition-colors" +
-    (clickable ? " hover:border-primary/50" : "");
-  // 主操作与「进入主页」是两个并列的真实按钮（作者按钮不能嵌在 <button> 里）；
-  // 无 URL 的主页型条目仍可点；作者名仅在 Profile 平台展示为主操作。
+
   return (
-    <div className={cls}>
+    <article
+      className={
+        "group relative flex w-full flex-col gap-3 overflow-hidden rounded-2xl border border-border/80 bg-card/90 p-3.5 shadow-xs transition-all" +
+        (clickable ? " hover:border-border hover:shadow-md" : "")
+      }
+    >
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-12 -right-12 size-32 rounded-full opacity-15 blur-2xl transition-opacity duration-300 group-hover:opacity-35"
+        style={{
+          background: `radial-gradient(circle, ${color}, transparent 70%)`,
+        }}
+      />
+
       <button
         type="button"
         onClick={onCard}
         disabled={!clickable}
-        className="flex w-full gap-3 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-default"
+        className="relative flex w-full gap-3.5 rounded-xl text-left focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-default"
       >
-        <div className="relative aspect-video w-40 shrink-0 overflow-hidden rounded-lg bg-accent">
-          {image !== undefined && !imgFailed ? (
-            <img
-              src={image}
-              alt=""
-              loading="lazy"
-              referrerPolicy="no-referrer"
-              className="size-full object-cover"
-              onError={() => setImgFailed(true)}
-            />
-          ) : (
-            <div
-              className="flex size-full items-center justify-center text-xl font-bold text-white/90"
-              style={{ backgroundColor: color }}
-            >
-              {name.slice(0, 1)}
-            </div>
-          )}
-        </div>
+        <MediaCover
+          src={image}
+          fallbackText={name}
+          accentColor={color}
+          liveStatus={item.liveStatus}
+          className="w-36 shrink-0 sm:w-40"
+        />
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <div className="flex items-start gap-2">
-            <span className="line-clamp-2 min-w-0 flex-1 text-sm font-medium">
+            <span className="line-clamp-2 min-w-0 flex-1 text-sm font-semibold leading-snug">
               {item.title}
             </span>
-            <LiveBadge item={item} />
+            {item.liveStatus === "offline" && (
+              <LiveStatusBadge status="offline" />
+            )}
           </div>
           {item.summary !== undefined && item.summary !== "" && (
-            <p className="line-clamp-1 text-xs text-muted-foreground/80">
+            <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
               {item.summary}
             </p>
           )}
-          {playError !== null && (
-            <p className="line-clamp-1 text-xs text-red-500">{playError}</p>
-          )}
         </div>
       </button>
-      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+
+      <div className="relative flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/50 pt-2.5 text-xs text-muted-foreground">
         {authorName !== "" && !isApple && (
           <button
             type="button"
-            className="max-w-40 truncate underline decoration-dotted underline-offset-2 hover:text-foreground"
-            onClick={onOpenProfile}
+            className="max-w-36 truncate font-medium text-foreground/85 underline decoration-dotted underline-offset-2 transition-colors hover:text-primary"
+            onClick={() => runAction(() => openProfile(item, namespace))}
           >
             {authorName}
           </button>
         )}
-        {authorName !== "" && meta.length > 0 && <span>·</span>}
-        <span className="truncate">{meta.join(" · ")}</span>
-        <span className="ml-auto flex shrink-0 items-center gap-1.5">
+        {item.online !== undefined && (
+          <span className="inline-flex items-center gap-1 tabular-nums">
+            <Users className="size-3" />
+            {formatCompactCount(item.online)}
+          </span>
+        )}
+        {item.roomId !== undefined && item.roomId !== "" && (
+          <span className="truncate tabular-nums">房号 {item.roomId}</span>
+        )}
+        <span className="ml-auto inline-flex shrink-0 items-center gap-1.5">
           <PlatformIcon namespace={namespace} />
-          {name}
+          <span>{name}</span>
         </span>
+        <Button
+          type="button"
+          size="sm"
+          variant={matchedSub ? "secondary" : "outline"}
+          className="h-6 gap-1 rounded-full px-2.5 text-[11px]"
+          disabled={subBusy}
+          aria-pressed={matchedSub !== undefined}
+          onClick={() => void toggleSubscribe()}
+        >
+          {matchedSub ? <Check className="size-3" /> : <Plus className="size-3" />}
+          {matchedSub ? "已订阅" : "订阅"}
+        </Button>
       </div>
-      {profileError !== null && (
-        <p className="line-clamp-1 text-xs text-red-500">{profileError}</p>
+
+      {actionError !== null && (
+        <p className="relative line-clamp-1 text-xs text-destructive">{actionError}</p>
       )}
-      {externalError !== null && (
-        <p className="line-clamp-1 text-xs text-red-500">{externalError}</p>
-      )}
-    </div>
+    </article>
   );
 }
 

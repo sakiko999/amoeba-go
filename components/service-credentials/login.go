@@ -6,6 +6,7 @@ package credentials
 import (
 	"context"
 	"errors"
+	"strconv"
 	"time"
 
 	"mygo-host/platform"
@@ -198,6 +199,7 @@ func (s *Service) pollHTTP(ctx context.Context, pf login.Flow, sess *login.Sessi
 		return PollResult{}, false, nil
 	}
 	s.syncCreds(pf.ID, cookies)
+	s.markRefreshed(pf.ID)
 	s.dropSessionIf(pf.ID, sess)
 	return PollResult{State: "success", User: user}, true, nil
 }
@@ -213,6 +215,7 @@ func (s *Service) pollBrowser(ctx context.Context, pf login.Flow, sess *login.Se
 		return PollResult{}, false, nil
 	}
 	s.syncCreds(pf.ID, cookies)
+	s.markRefreshed(pf.ID)
 	if s.dropSessionIf(pf.ID, sess) {
 		s.closeLoginTab(ctx, pf.ID)
 	}
@@ -227,4 +230,70 @@ func (s *Service) closeLoginTab(ctx context.Context, id string) {
 	if err := s.browser.CloseTabAs(cctx, login.Key(id)); err != nil {
 		s.env.Log("credentials: 关闭 %s 登录 target 失败: %v", id, err)
 	}
+}
+
+const refreshCheckPeriod = 24 * time.Hour
+
+// RefreshIfNeeded 检查所有支持续期的平台;距上次同步严格超过阈值才尝试续期。
+// 失败只记脱敏日志并保留旧凭据,留待下次检查重试。
+func (s *Service) RefreshIfNeeded(ctx context.Context) {
+	if s.creds.Anonymous() {
+		return
+	}
+	now := s.now()
+	for _, pf := range s.order {
+		if ctx.Err() != nil {
+			return
+		}
+		if pf.Refresh == nil || pf.RefreshInterval <= 0 {
+			continue
+		}
+		raw, stored := s.creds.StoredLookup(pf.ID)
+		if !stored || raw == "" {
+			continue
+		}
+		cookies := login.ParseCookiePairs(raw)
+		if !pf.LoggedIn(cookies) {
+			continue
+		}
+		var updatedAt int64
+		if tsRaw, ok := s.creds.StoredLookup(refreshKey(pf.ID)); ok {
+			if parsed, err := strconv.ParseInt(tsRaw, 10, 64); err == nil && parsed > 0 {
+				updatedAt = parsed
+			}
+		}
+		if now.Sub(time.Unix(updatedAt, 0)) <= pf.RefreshInterval {
+			continue
+		}
+		updated, err := pf.Refresh(ctx, s.env, cookies)
+		if err != nil {
+			s.env.Log("credentials: %s Cookie 刷新失败,将在下次检查时重试: %v", pf.ID, err)
+			continue
+		}
+		if len(updated) == 0 || ctx.Err() != nil {
+			continue
+		}
+		if _, stillStored := s.creds.StoredLookup(pf.ID); !stillStored {
+			continue
+		}
+		s.syncCreds(pf.ID, updated)
+		s.markRefreshed(pf.ID)
+	}
+}
+
+// StartRefreshLoop 启动后台每日续期循环;随 ctx 取消退出。
+func (s *Service) StartRefreshLoop(ctx context.Context) {
+	go func() {
+		s.RefreshIfNeeded(ctx)
+		ticker := time.NewTicker(refreshCheckPeriod)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				s.RefreshIfNeeded(ctx)
+			}
+		}
+	}()
 }

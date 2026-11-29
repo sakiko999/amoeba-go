@@ -104,6 +104,9 @@ func (c *HostClient) Do(ctx context.Context, req Request) (*Response, error) {
 	if ct := res.Header.Get("Content-Type"); ct != "" {
 		headers["content-type"] = ct
 	}
+	if date := res.Header.Get("Date"); date != "" {
+		headers["date"] = date
+	}
 	return &Response{Status: res.StatusCode, Headers: headers, Body: string(raw), Raw: raw}, nil
 }
 

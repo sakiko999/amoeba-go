@@ -51,13 +51,25 @@ func signDouyinURL(ctx context.Context, sc *platform.ServiceContext, rawURL, ua 
 }
 
 // fetchRoom 请求 enter API:先取 cookie(登录态优先),再签名发请求,
-// 错误语义对齐 douyinClient.getJson(非 2xx/空 body/status_code)。
+// 错误信息脱敏 signed URL;匿名态遇 HTTP 415 或 200 空包时刷新 ttwid 后重试一次。
 func fetchRoom(ctx context.Context, sc *platform.ServiceContext, webRID string) (enterResponse, error) {
-	cookie := douyinCookie(ctx, sc)
+	cookie, isAnon := douyinCookieWithSource(ctx, sc)
+	data, retryable, err := fetchRoomOnce(ctx, sc, webRID, cookie)
+	if err == nil || !retryable || !isAnon {
+		return data, err
+	}
+	sc.Log("douyin enter 匿名态触发重试(room=%s): %v", webRID, err)
+	anonCookie.invalidate()
+	cookie, _ = douyinCookieWithSource(ctx, sc)
+	data, _, err = fetchRoomOnce(ctx, sc, webRID, cookie)
+	return data, err
+}
+
+func fetchRoomOnce(ctx context.Context, sc *platform.ServiceContext, webRID, cookie string) (enterResponse, bool, error) {
 	requestURL := liveBase + "/webcast/room/web/enter/?" + enterRoomParams(webRID)
 	signed, err := signDouyinURL(ctx, sc, requestURL, uaEnter)
 	if err != nil {
-		return enterResponse{}, err
+		return enterResponse{}, false, err
 	}
 	res, err := sc.HTTP.Do(ctx, platform.Request{
 		URL: signed,
@@ -69,23 +81,23 @@ func fetchRoom(ctx context.Context, sc *platform.ServiceContext, webRID string) 
 		},
 	})
 	if err != nil {
-		return enterResponse{}, err
+		return enterResponse{}, false, err
 	}
 	if res.Status < 200 || res.Status >= 300 {
-		return enterResponse{}, fmt.Errorf("HTTP %d: %s", res.Status, signed)
+		return enterResponse{}, res.Status == 415, fmt.Errorf("douyin enter HTTP %d (room %s)", res.Status, webRID)
 	}
 	body := strings.TrimSpace(res.Body)
 	if body == "" {
-		return enterResponse{}, fmt.Errorf("douyin empty body for %s", truncate(signed, 80))
+		return enterResponse{}, true, fmt.Errorf("douyin empty body for room %s", webRID)
 	}
 	var data enterResponse
 	if err := json.Unmarshal([]byte(body), &data); err != nil {
-		return enterResponse{}, err
+		return enterResponse{}, false, err
 	}
 	if err := checkEnterStatus(data.StatusCode, data.Prompts, data.StatusMsg); err != nil {
-		return enterResponse{}, err
+		return enterResponse{}, false, err
 	}
-	return data, nil
+	return data, false, nil
 }
 
 // enterRoomParams 按 TS 插入顺序拼参数(URLSearchParams 语义,末尾保留 msToken=)。

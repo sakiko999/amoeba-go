@@ -26,11 +26,14 @@ export interface MediaClock {
   readonly state: MediaClockState
   subscribe(cb: () => void): () => void
   update(currentTime: number, bufferedEnd: number): void
+  /** 后台 tab 挂起期间仅静默更新 state,不通知 React 订阅者;恢复时立即同步一次。 */
+  setSuspended(suspended: boolean): void
 }
 
 export function createMediaClock(): MediaClock {
   const state: MediaClockState = { currentTime: 0, bufferedEnd: 0 }
   const subs = new Set<() => void>()
+  let isSuspended = false
   return {
     state,
     subscribe(cb) {
@@ -43,7 +46,15 @@ export function createMediaClock(): MediaClock {
       if (state.currentTime === currentTime && state.bufferedEnd === bufferedEnd) return
       state.currentTime = currentTime
       state.bufferedEnd = bufferedEnd
+      if (isSuspended) return
       for (const cb of subs) cb()
+    },
+    setSuspended(suspended) {
+      if (isSuspended === suspended) return
+      isSuspended = suspended
+      if (!suspended) {
+        for (const cb of subs) cb()
+      }
     },
   }
 }

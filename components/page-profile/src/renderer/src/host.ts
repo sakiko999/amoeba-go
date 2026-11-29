@@ -91,3 +91,63 @@ export async function play(opts: {
 }): Promise<void> {
   await bridge().call("Player.Play", opts);
 }
+
+/** 打开聚合搜索页，供空态直接跳转选主播。 */
+export async function openSearch(): Promise<void> {
+  await bridge().call("Tabs.Create", "search");
+}
+
+export interface SubscribedEntity {
+  key: string;
+  platform: string;
+  roomId?: string;
+  uid?: string;
+  url?: string;
+}
+
+export async function listSubscriptions(): Promise<SubscribedEntity[]> {
+  return (await bridge().call("Subscriptions.List")) as SubscribedEntity[];
+}
+
+export async function subscribeTarget(targetData: ProfileTarget): Promise<SubscribedEntity> {
+  return (await bridge().call("Subscriptions.SubscribeTarget", {
+    platform: targetData.platform,
+    name: targetData.name,
+    avatar: targetData.avatar,
+    roomId: targetData.roomId,
+    uid: targetData.uid,
+    url: targetData.url,
+    liveTitle: targetData.liveTitle,
+    liveStatus: targetData.liveStatus,
+    liveOnline: targetData.liveOnline,
+    liveCover: targetData.liveCover,
+  })) as SubscribedEntity;
+}
+
+export async function unsubscribe(key: string): Promise<boolean> {
+  return (await bridge().call("Subscriptions.Unsubscribe", key)) as boolean;
+}
+
+export function onSubscriptionsChanged(
+  cb: (list: SubscribedEntity[]) => void,
+): () => void {
+  return bridge().on("subscriptions.changed", (payload) => {
+    if (Array.isArray(payload)) {
+      cb(payload as SubscribedEntity[]);
+    }
+  });
+}
+
+export function matchSubscription(
+  entities: SubscribedEntity[],
+  targetData: ProfileTarget,
+): SubscribedEntity | undefined {
+  const room = targetData.roomId?.trim().toLowerCase() ?? "";
+  const uid = targetData.uid?.trim() ?? "";
+  return entities.find((e) => {
+    if (e.platform !== targetData.platform) return false;
+    if (room !== "" && e.roomId?.trim().toLowerCase() === room) return true;
+    if (uid !== "" && e.uid?.trim() === uid) return true;
+    return Boolean(targetData.url && e.url === targetData.url);
+  });
+}

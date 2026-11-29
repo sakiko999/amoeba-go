@@ -9,7 +9,9 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"strconv"
 	"sync"
+	"time"
 
 	"mygo-host/platform"
 	"mygo-host/platform/login"
@@ -29,6 +31,7 @@ type Service struct {
 
 	mu       sync.Mutex
 	sessions map[string]*login.Session
+	nowFn    func() time.Time
 }
 
 // NewService 返回页面绑定用的 Service 与参与拓扑激活的组件包装。
@@ -121,6 +124,9 @@ func (s *Service) Logout(ctx context.Context, p PlatformParams) (LogoutResult, e
 	if err := s.creds.Set(pf.ID, ""); err != nil {
 		return LogoutResult{}, err
 	}
+	if err := s.creds.Set(refreshKey(pf.ID), ""); err != nil {
+		return LogoutResult{}, err
+	}
 	s.dropSession(pf.ID)
 	s.closeLoginTab(ctx, pf.ID)
 	return LogoutResult{Cleared: n}, nil
@@ -147,6 +153,22 @@ func (s *Service) syncCreds(id string, cookies map[string]string) {
 	}
 	if err := s.creds.Set(id, login.SerializeCookies(cookies)); err != nil {
 		s.env.Log("credentials: 同步 %s cookie 失败: %v", id, err)
+	}
+}
+
+func refreshKey(id string) string { return id + ":refreshed_at" }
+
+func (s *Service) now() time.Time {
+	if s.nowFn != nil {
+		return s.nowFn()
+	}
+	return time.Now()
+}
+
+func (s *Service) markRefreshed(id string) {
+	ts := strconv.FormatInt(s.now().Unix(), 10)
+	if err := s.creds.Set(refreshKey(id), ts); err != nil {
+		s.env.Log("credentials: 记录 %s 续期时间失败: %v", id, err)
 	}
 }
 

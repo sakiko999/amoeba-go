@@ -1,8 +1,14 @@
 /** 直播列表：同一 tab 换渠道时重置；滚动接近底部自动翻页，出错后改为手动重试。 */
 
-import { Button, Skeleton } from "@demo/ui";
-import { Loader2 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import { Loader2, Tv } from "lucide-react";
+import { Button } from "../components/ui/button";
+import {
+  CardGridSkeleton,
+  EmptyState,
+  ErrorBanner,
+  ProgressBar,
+} from "../patterns";
 import { fetchPage } from "./api";
 import { LiveCard } from "./LiveCard";
 import type { FeedItem, LiveListProps } from "./types";
@@ -12,7 +18,7 @@ export function LiveList({
   channel,
   info,
   label,
-}: LiveListProps): React.ReactElement {
+}: LiveListProps): ReactElement {
   const [items, setItems] = useState<FeedItem[]>([]);
   const [cursor, setCursor] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState<"first" | "more" | null>("first");
@@ -73,36 +79,56 @@ export function LiveList({
   }, [cursor, error, load, loading, nearEnd]);
 
   return (
-    <section className="flex flex-col gap-3" aria-label={`${label ?? ""}直播列表`}>
-      {loading === "first" ? (
-        <div className="grid gap-2 md:grid-cols-2">
-          <Skeleton className="h-28 rounded-xl" />
-          <Skeleton className="hidden h-28 rounded-xl md:block" />
+    <section className="flex flex-col gap-4" aria-label={`${label ?? ""}直播列表`}>
+      {loading === "first" && (
+        <div className="space-y-4">
+          <ProgressBar label="正在加载直播间列表" />
+          <CardGridSkeleton count={6} columns={2} itemHeightClass="h-32" />
         </div>
-      ) : null}
-      {error !== null && <p className="text-xs text-red-500">{error}</p>}
-      {loading !== "first" && error === null && items.length === 0 ? (
-        <p className="text-sm text-muted-foreground">暂无直播间</p>
-      ) : null}
-      <div className="grid gap-2 md:grid-cols-2">
-        {items.map((item) => (
-          <LiveCard key={`${item.id}:${item.sourceId ?? ""}`} item={item} namespace={namespace} label={label} />
-        ))}
-      </div>
+      )}
+      {error !== null && (
+        <ErrorBanner
+          title="直播列表加载失败"
+          message={error}
+          onRetry={() => void load(items.length === 0 ? undefined : cursor)}
+        />
+      )}
+      {loading !== "first" && error === null && items.length === 0 && (
+        <EmptyState icon={<Tv />} title="暂无直播间" description="当前频道下暂无在线直播间" />
+      )}
+      {items.length > 0 && (
+        <div className="grid gap-3 md:grid-cols-2">
+          {items.map((item) => (
+            <LiveCard
+              key={`${item.id}:${item.sourceId ?? ""}`}
+              item={item}
+              namespace={namespace}
+              label={label}
+            />
+          ))}
+        </div>
+      )}
       <div ref={sentinel} className="h-px w-full" aria-hidden="true" />
       {cursor !== undefined && cursor !== "" && (
-        <Button
-          variant="outline"
-          size="sm"
-          className="w-fit"
-          disabled={loading !== null}
-          onClick={() => void load(cursor)}
-        >
-          {loading === "more" ? <Loader2 className="size-3.5 animate-spin" /> : null}
-          加载更多
-        </Button>
+        <div className="flex justify-center">
+          <Button
+            variant="outline"
+            size="sm"
+            className="min-w-28"
+            disabled={loading !== null}
+            onClick={() => void load(cursor)}
+          >
+            {loading === "more" ? (
+              <>
+                <Loader2 className="size-3.5 animate-spin" />
+                加载中…
+              </>
+            ) : (
+              "加载更多"
+            )}
+          </Button>
+        </div>
       )}
     </section>
   );
 }
-

@@ -55,6 +55,7 @@ export function AudioShell({
   meta,
   actions,
   chapters,
+  suspended = false,
   className,
   onError,
 }: {
@@ -82,13 +83,18 @@ export function AudioShell({
   actions?: React.ReactNode
   /** 章节起点（目前只有视频源可能带；为空就不画刻度）。 */
   chapters?: { t: number }[]
+  suspended?: boolean
   className?: string
   onError?: (e: unknown) => void
 }) {
   const shellRef = useRef<HTMLDivElement | null>(null)
   // 媒体错误统一由 useVideoElement 上报（含日志）。
-  const { state, ops, clock } = useVideoElement(mediaRef, false, (code, msg) =>
-    onError?.(new Error(msg || `audio error(code=${code ?? "?"})`)),
+  const { state, ops, clock } = useVideoElement(
+    mediaRef,
+    false,
+    (code, msg) => onError?.(new Error(msg || `audio error(code=${code ?? "?"})`)),
+    undefined,
+    suspended,
   )
   // 键盘与视频页同语义，步长换成原型的 −15 / +30。单击播放不接（控件面不是画面）。
   useContainerInteractions(shellRef, state, ops, clock, () => {}, { back: 15, forward: 30 })
@@ -185,6 +191,7 @@ export function AudioShell({
           currentTime={current}
           duration={duration}
           playing={!paused}
+          suspended={suspended}
           seed={seed}
           chapters={chapters}
           onSeek={ops.seek}

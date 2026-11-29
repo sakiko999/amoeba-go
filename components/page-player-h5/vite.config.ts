@@ -3,7 +3,7 @@
  *
  * 共享层：pack 时（PAGE_VENDOR_EXTERNAL=1 且 page-vendor manifest 存在）把
  * react/@demo/ui external 掉，import map + CSP hash 由插件构建期注入 index.html
- * （vendor://）；未构建共享层时全内联。hls.js/dashjs/flv.js 体积大，一律进
+ * （vendor://）；未构建共享层时全内联。hls.js/dashjs/mpegts.js 体积大，一律进
  * 页面自己的 chunk（按需动态 import，见 player/hooks/useMediaStream.ts）。
  */
 
@@ -15,7 +15,7 @@ import {
   injectIntoHtmlText,
   readVendorManifest,
   type VendorManifest,
-} from "../../web/page-vendor/scripts/import-map";
+} from "../../web/page-vendor/scripts/import-map.ts";
 
 const SHARED_EXTERNAL = [
   "react",
@@ -28,7 +28,7 @@ const SHARED_EXTERNAL = [
 const vendorManifest =
   process.env.PAGE_VENDOR_EXTERNAL === "1"
     ? readVendorManifest(
-        resolve(__dirname, "..", "..", "web", "page-vendor", "out", "dist", "manifest.json"),
+        resolve(import.meta.dirname, "..", "..", "web", "page-vendor", "out", "dist", "manifest.json"),
       )
     : undefined;
 
@@ -48,10 +48,10 @@ export default defineConfig({
   base: "./",
   build: {
     // 直接产出组件包结构（out/page/renderer + component.json）
-    outDir: resolve(__dirname, "out/page/renderer"),
+    outDir: resolve(import.meta.dirname, "out/page/renderer"),
     emptyOutDir: true,
     rollupOptions: {
-      input: resolve(__dirname, "src/renderer/index.html"),
+      input: resolve(import.meta.dirname, "src/renderer/index.html"),
       ...(vendorManifest !== undefined ? { external: SHARED_EXTERNAL } : {}),
     },
   },

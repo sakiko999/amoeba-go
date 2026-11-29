@@ -23,6 +23,7 @@
     "components/page-youtube-category",
     "components/page-player-h5",
     "components/page-profile",
+    "components/page-subscriptions",
     "components/page-credentials"
   ],
   "scripts": {

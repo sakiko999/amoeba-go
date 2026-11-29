@@ -11,13 +11,14 @@ import { useCallback, useEffect, useRef } from "react"
 import type { MediaClock } from "./mediaClock.ts"
 import type { VideoOps, VideoPlayState } from "./useVideoElement.ts"
 
-/** 键盘应忽略的焦点目标(输入/按钮/slider 自带键盘交互)。 */
+/** 键盘与容器点击应忽略的焦点目标（输入/按钮/slider/菜单自带交互）。 */
 function isEditableTarget(el: Element | null): boolean {
   if (!el) return false
-  if (el.matches("input, textarea, select, [contenteditable]")) return true
-  if (el.getAttribute("role") === "slider") return true
-  const t = el.tagName.toLowerCase()
-  return t === "button" || t === "a"
+  return (
+    el.closest(
+      'input, textarea, select, [contenteditable], button, a, [role="slider"], [role="menu"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]',
+    ) !== null
+  )
 }
 
 export function useContainerInteractions(

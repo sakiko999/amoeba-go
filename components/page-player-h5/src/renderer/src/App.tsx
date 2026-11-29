@@ -6,12 +6,25 @@
 
 import { useEffect, useMemo, useState } from "react";
 
-import { danmakuStream, onPlay, type PlayTarget, target } from "./host";
+import {
+  danmakuStream,
+  onPlay,
+  type PlayTarget,
+  subscribeTabActive,
+  target,
+} from "./host";
 import { PlayableMedia } from "./player/index.ts";
+
+function useTabActive(): boolean {
+  const [active, setActive] = useState(() => !document.hidden);
+  useEffect(() => subscribeTabActive(setActive), []);
+  return active;
+}
 
 export function App() {
   const [current, setCurrent] = useState<PlayTarget | null>(null);
   const [showDanmaku, setShowDanmaku] = useState(true);
+  const tabActive = useTabActive();
 
   useEffect(() => {
     let alive = true;
@@ -40,6 +53,7 @@ export function App() {
             live={current.kind === "live"}
             danmaku={danmaku}
             showDanmaku={showDanmaku}
+            suspended={!tabActive}
             onToggleDanmaku={() => setShowDanmaku((on) => !on)}
             onError={(err) => console.warn("player-h5: 播放失败", err)}
           />

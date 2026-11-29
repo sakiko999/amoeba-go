@@ -44,7 +44,7 @@ func newPlayback(sc *platform.ServiceContext) *platform.Playback {
 			},
 		}},
 		ResolveLivePlay: func(ctx context.Context, id string, info platform.ResolveInfo) ([]platform.Stream, error) {
-			return resolveStreams(ctx, sc, id)
+			return resolveStreamsWithCookie(ctx, sc, id, nonEmptyResolveCookie(info))
 		},
 		ResolveVideoPlay: func(ctx context.Context, id string, info platform.ResolveInfo) (*platform.VideoPlayResult, error) {
 			streams, err := resolveVideoStreams(ctx, sc, id)

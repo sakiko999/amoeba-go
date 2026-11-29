@@ -153,3 +153,60 @@ func TestPlayErrors(t *testing.T) {
 		t.Errorf("master 404 err = %v, want NotFoundError", err)
 	}
 }
+
+func TestTwitchGQLIntegrityAndTokenIsolation(t *testing.T) {
+	const (
+		secretIntegrity = "ci-secret-token-xyz"
+		secretAuth      = "oauth-secret-token-abc"
+	)
+	var gotIntegrity, gotAuth string
+	mode := "ok"
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotIntegrity = r.Header.Get("Client-Integrity")
+		gotAuth = r.Header.Get("Authorization")
+		switch mode {
+		case "401":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "403":
+			w.WriteHeader(http.StatusForbidden)
+		case "gql-integrity":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"errors": []map[string]string{{"message": "failed integrity check"}},
+			})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"ok": true}})
+		}
+	}))
+	defer srv.Close()
+
+	oldGQL := gqlURL
+	gqlURL = srv.URL
+	defer func() { gqlURL = oldGQL }()
+
+	sc := &platform.ServiceContext{HTTP: &platform.HostClient{HTTP: srv.Client()}}
+	opts := gqlOptions{
+		throwOnErrors:  true,
+		integrityToken: secretIntegrity,
+		authToken:      secretAuth,
+	}
+
+	got, err := twitchGQL[map[string]bool](context.Background(), sc, map[string]any{"query": "{ok}"}, opts)
+	if err != nil || !got["ok"] {
+		t.Fatalf("expected success, got %v err=%v", got, err)
+	}
+	if gotIntegrity != secretIntegrity || gotAuth != "OAuth "+secretAuth {
+		t.Fatalf("headers mismatch: integrity=%q auth=%q", gotIntegrity, gotAuth)
+	}
+
+	for _, tc := range []string{"401", "403", "gql-integrity"} {
+		mode = tc
+		_, err := twitchGQL[map[string]bool](context.Background(), sc, map[string]any{"query": "{ok}"}, opts)
+		if !errors.Is(err, ErrIntegrityRequired) {
+			t.Fatalf("mode %s: expected ErrIntegrityRequired, got %v", tc, err)
+		}
+		if strings.Contains(err.Error(), secretIntegrity) || strings.Contains(err.Error(), secretAuth) {
+			t.Fatalf("mode %s: error leaked tokens: %v", tc, err)
+		}
+	}
+}

@@ -15,7 +15,7 @@
  */
 
 import { createRequire } from "node:module";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 
@@ -49,7 +49,7 @@ function writeGeneratedEntry(
     ),
   ];
   const path = join(gen, file);
-  void writeFile(path, `${lines.join("\n")}\n`);
+  writeFileSync(path, `${lines.join("\n")}\n`);
   return path;
 }
 
@@ -81,29 +81,31 @@ const ENTRIES: Array<{ name: string; input: string; external: string[] }> = [
   },
 ];
 
-const files: Record<string, string> = {};
-for (const { name, input, external } of ENTRIES) {
-  const result = await Bun.build({
-    entrypoints: [input],
-    outdir: dist,
-    external,
-    format: "esm",
-    target: "browser",
-    minify: true,
-    jsx: { runtime: "automatic" },
-    sourcemap: "none",
-    naming: "[name]-[hash].[ext]",
-    // CJS 依赖按生产分支静态求值；浏览器里没有 process.env
-    define: { "process.env.NODE_ENV": '"production"' },
-  });
-  if (!result.success) {
-    for (const log of result.logs) console.error(log);
-    throw new Error(`vendor entry 构建失败：${name}`);
-  }
-  const entryOut = result.outputs.find((o) => o.kind === "entry-point");
-  if (entryOut === undefined) throw new Error(`vendor entry 无产物：${name}`);
-  files[name] = basename(entryOut.path);
-}
+const built = await Promise.all(
+  ENTRIES.map(async ({ name, input, external }) => {
+    const result = await Bun.build({
+      entrypoints: [input],
+      outdir: dist,
+      external,
+      format: "esm",
+      target: "browser",
+      minify: true,
+      jsx: { runtime: "automatic" },
+      sourcemap: "none",
+      naming: "[name]-[hash].[ext]",
+      // CJS 依赖按生产分支静态求值；浏览器里没有 process.env
+      define: { "process.env.NODE_ENV": '"production"' },
+    });
+    if (!result.success) {
+      for (const log of result.logs) console.error(log);
+      throw new Error(`vendor entry 构建失败：${name}`);
+    }
+    const entryOut = result.outputs.find((o) => o.kind === "entry-point");
+    if (entryOut === undefined) throw new Error(`vendor entry 无产物：${name}`);
+    return [name, basename(entryOut.path)] as const;
+  }),
+);
+const files = Object.fromEntries(built);
 
 if (Object.keys(files).length !== ENTRIES.length) {
   throw new Error(`vendor 构建产物缺 entry：${JSON.stringify(files)}`);

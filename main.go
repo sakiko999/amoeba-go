@@ -7,6 +7,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -30,6 +31,7 @@ import (
 	"mygo-host/components/service-player"
 	"mygo-host/components/service-profile"
 	"mygo-host/components/service-search"
+	"mygo-host/components/service-subscriptions"
 	"mygo-host/platform"
 	"mygo-host/registry"
 	"mygo-host/services"
@@ -140,9 +142,15 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if _, err := services.Activate(sc, comps, jsSvc, playerComp, searchComp, profileComp, liveComp, browserComp, credComp); err != nil {
+	subSvc, subComp, err := subscriptions.NewService(filepath.Join(userData, "subscriptions.json"), mgr, mgr.EmitSubscriptionsChanged)
+	if err != nil {
 		log.Fatal(err)
 	}
+	if _, err := services.Activate(sc, comps, jsSvc, playerComp, searchComp, profileComp, liveComp, subComp, browserComp, credComp); err != nil {
+		log.Fatal(err)
+	}
+	refreshCtx, cancelRefresh := context.WithCancel(context.Background())
+	credSvc.StartRefreshLoop(refreshCtx)
 
 	// 自定义 scheme 必须在创建窗口之前注册（mygo 约定：Run 之前完成）
 	if err := mygo.Protocol.Handle("page", comps.PageHandler()); err != nil {
@@ -157,6 +165,7 @@ func main() {
 	mygo.BindAs("Player", playerSvc)
 	mygo.BindAs("Profile", profileSvc)
 	mygo.BindAs("Live", liveSvc)
+	mygo.BindAs("Subscriptions", subSvc)
 	mygo.BindAs("Credentials", credSvc)
 
 	web, err := fs.Sub(chromeDist, "web/chrome/dist")
@@ -188,8 +197,12 @@ func main() {
 			log.Fatal(err)
 		}
 	})
-	mygo.App.OnQuit(func() { browserPool.StopAll() })
+	mygo.App.OnQuit(func() {
+		cancelRefresh()
+		browserPool.StopAll()
+	})
 	if err := mygo.App.Run(); err != nil {
+		cancelRefresh()
 		browserPool.StopAll()
 		log.Fatal(err)
 	}

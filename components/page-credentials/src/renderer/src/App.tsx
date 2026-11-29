@@ -1,12 +1,21 @@
 /**
- * 登录态与密钥：平台卡片每 4s 从宿主读取 credentials.json 镜像，
- * 扫码弹窗每 1.2s 轮询 LoginPoll；登录成功/退出登录后立即刷新卡片。
+ * 登录态与密钥：Broadcast Studio 账号保险箱视图。
+ * 平台卡片每 4s 从宿主读取 credentials.json 镜像，扫码弹窗每 1.2s 轮询 LoginPoll。
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Badge, Button, Card, CardContent } from "@demo/ui";
-import { Loader2, ShieldCheck } from "lucide-react";
-import { PlatformIcon } from "platform-icons";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import {
+  Badge,
+  Button,
+  CardGridSkeleton,
+  ErrorBanner,
+  PageHeader,
+  PageShell,
+  ProgressBar,
+  SectionHeader,
+} from "@demo/ui";
+import { Loader2, LogOut, QrCode, ShieldCheck } from "lucide-react";
+import { PlatformIcon, platformColor } from "platform-icons";
 import {
   errText,
   loginCancel,
@@ -19,12 +28,11 @@ import {
 import { KeySection } from "./KeySection";
 import { LoginDialog, type LoginState } from "./LoginDialog";
 
-export function App(): React.ReactElement {
+export function App(): ReactElement {
   const [platforms, setPlatforms] = useState<PlatformStatus[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [login, setLogin] = useState<LoginState | null>(null);
-  // 出码请求序号:取消弹窗或重新刷新后,旧请求的结果不得再打开弹窗。
   const loginSeq = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -42,14 +50,10 @@ export function App(): React.ReactElement {
     return () => clearInterval(timer);
   }, [refresh]);
 
-  // 扫码轮询：只在二维码出现后开始——loading 阶段 LoginStart 还没建会话，
-  // 提前轮询会闪「登录会话已失效」。成功后关掉会话并刷新卡片。
   const loginID = login?.platform;
   const loginPhase = login?.phase;
   useEffect(() => {
-    if (loginID === undefined || loginPhase !== "qr") {
-      return;
-    }
+    if (loginID === undefined || loginPhase !== "qr") return;
     let alive = true;
     const timer = setInterval(() => {
       void (async () => {
@@ -130,79 +134,61 @@ export function App(): React.ReactElement {
     }
   };
 
+  const loggedInCount = (platforms ?? []).filter((p) => p.loggedIn).length;
+  const totalCount = platforms?.length ?? 0;
+
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 p-6">
-      <header className="flex items-start gap-3">
-        <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent">
-          <ShieldCheck className="size-5" />
-        </div>
-        <div className="flex flex-col gap-1">
-          <h1 className="text-lg font-semibold">登录态与密钥</h1>
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            登录态直接读取浏览器载具 cookie，扫码成功后自动同步；退出登录会同时清除
-            浏览器 cookie 与本地镜像。B 站经 API 出码，登录后回灌浏览器。
-          </p>
-        </div>
-      </header>
+    <PageShell innerClassName="gap-7 pb-10">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <span className="inline-flex items-center gap-2 rounded-full border border-border/70 bg-card/80 px-3 py-1 text-xs font-medium shadow-2xs backdrop-blur-xs">
+          <span
+            className={
+              loggedInCount > 0
+                ? "size-2 animate-pulse rounded-full bg-emerald-500"
+                : "size-2 rounded-full bg-muted-foreground/50"
+            }
+          />
+          {platforms === null ? (
+            <span>正在同步浏览器登录态</span>
+          ) : (
+            <span className="tabular-nums">
+              已登录 {loggedInCount} / {totalCount} 个平台
+            </span>
+          )}
+        </span>
+      </div>
 
-      {error !== null && (
-        <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-600">
-          {error}
-        </div>
-      )}
+      <PageHeader
+        eyebrow="Account Vault"
+        icon={<ShieldCheck className="size-5" />}
+        title="登录态与密钥"
+        description="登录态直接读取浏览器载具 cookie，扫码成功后自动同步；退出登录会同时清除浏览器 cookie 与本地镜像。B 站、斗鱼经 API 出码，登录后回灌浏览器。"
+      />
 
-      <section className="flex flex-col gap-3">
-        <h2 className="text-sm font-medium text-muted-foreground">平台登录态</h2>
+      {error !== null && <ErrorBanner title="操作失败" message={error} />}
+
+      <section className="space-y-4" aria-label="平台登录态">
+        <SectionHeader
+          eyebrow="Platform Sessions"
+          title="平台登录态"
+          count={platforms !== null ? platforms.length : undefined}
+        />
+
         {platforms === null ? (
-          <div className="flex items-center gap-2 rounded-xl border bg-card p-6 text-sm text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" />
-            正在读取浏览器登录态…
+          <div className="space-y-4">
+            <ProgressBar label="正在读取浏览器登录态" />
+            <CardGridSkeleton count={6} columns={3} itemHeightClass="h-40" />
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {platforms.map((p) => (
-              <Card key={p.id}>
-                <CardContent className="flex flex-col gap-3 p-4">
-                  <div className="flex items-center gap-2">
-                    <PlatformIcon namespace={p.id} />
-                    <span className="text-sm font-medium">{p.label}</span>
-                    {p.loggedIn ? (
-                      <Badge className="bg-emerald-500/15 text-emerald-600 hover:bg-emerald-500/15">
-                        已登录
-                      </Badge>
-                    ) : (
-                      <Badge variant="outline" className="text-muted-foreground">
-                        未登录
-                      </Badge>
-                    )}
-                  </div>
-                  <p className="min-h-4 truncate text-xs text-muted-foreground">
-                    {p.loggedIn
-                      ? p.user !== undefined && p.user !== ""
-                        ? `账号 ${p.user}`
-                        : "浏览器已登录"
-                      : "浏览器未登录"}
-                    {p.stored ? " · 已同步到设置" : ""}
-                  </p>
-                  <div>
-                    {p.loggedIn ? (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => void doLogout(p)}
-                        disabled={busy === p.id}
-                      >
-                        {busy === p.id && <Loader2 className="size-4 animate-spin" />}
-                        退出登录
-                      </Button>
-                    ) : (
-                      <Button size="sm" onClick={() => void startLogin(p)}>
-                        扫码登录
-                      </Button>
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
+              <PlatformSessionCard
+                key={p.id}
+                platform={p}
+                busy={busy === p.id}
+                onLogin={() => void startLogin(p)}
+                onLogout={() => void doLogout(p)}
+              />
             ))}
           </div>
         )}
@@ -217,6 +203,96 @@ export function App(): React.ReactElement {
           onRefresh={() => void startLogin({ id: login.platform, label: login.label })}
         />
       )}
-    </div>
+    </PageShell>
+  );
+}
+
+function PlatformSessionCard({
+  platform: p,
+  busy,
+  onLogin,
+  onLogout,
+}: {
+  platform: PlatformStatus;
+  busy: boolean;
+  onLogin: () => void;
+  onLogout: () => void;
+}): ReactElement {
+  const color = p.color ?? platformColor(p.id);
+  const subText = p.loggedIn
+    ? p.user !== undefined && p.user !== ""
+      ? `账号 ${p.user}`
+      : "浏览器已登录"
+    : "浏览器未登录";
+
+  return (
+    <article className="group relative flex flex-col gap-4 overflow-hidden rounded-2xl border border-border/80 bg-card/90 p-5 shadow-xs transition-all hover:border-border hover:shadow-md">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-14 -right-14 size-40 rounded-full opacity-20 blur-2xl transition-opacity duration-300 group-hover:opacity-40"
+        style={{
+          background: `radial-gradient(circle, ${color}, transparent 70%)`,
+        }}
+      />
+
+      <div className="relative flex items-start gap-3.5">
+        <span
+          className="flex size-11 shrink-0 items-center justify-center rounded-2xl border shadow-2xs"
+          style={{
+            backgroundColor: `color-mix(in oklab, ${color} 14%, transparent)`,
+            borderColor: `color-mix(in oklab, ${color} 30%, transparent)`,
+          }}
+        >
+          <PlatformIcon namespace={p.id} />
+        </span>
+
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="truncate text-base font-semibold tracking-tight">
+              {p.label}
+            </h3>
+            {p.loggedIn ? (
+              <Badge className="gap-1 border-emerald-500/20 bg-emerald-500/15 text-emerald-600 hover:bg-emerald-500/15 dark:text-emerald-400">
+                <span className="size-1.5 rounded-full bg-current" />
+                已登录
+              </Badge>
+            ) : (
+              <Badge variant="outline" className="text-muted-foreground">
+                未登录
+              </Badge>
+            )}
+          </div>
+          <p className="truncate text-xs text-muted-foreground">
+            {subText}
+            {p.stored ? " · 已同步" : ""}
+          </p>
+        </div>
+      </div>
+
+      <div className="relative mt-auto pt-1">
+        {p.loggedIn ? (
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-8 w-full gap-1.5 rounded-xl bg-background/50 text-xs"
+            onClick={onLogout}
+            disabled={busy}
+          >
+            {busy ? <Loader2 className="size-3.5 animate-spin" /> : <LogOut className="size-3.5" />}
+            退出登录
+          </Button>
+        ) : (
+          <Button
+            size="sm"
+            variant="secondary"
+            className="h-8 w-full gap-1.5 rounded-xl text-xs"
+            onClick={onLogin}
+          >
+            <QrCode className="size-3.5 text-primary" />
+            扫码登录
+          </Button>
+        )}
+      </div>
+    </article>
   );
 }

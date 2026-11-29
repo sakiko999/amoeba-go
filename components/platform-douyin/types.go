@@ -46,8 +46,9 @@ type enterResponse struct {
 }
 
 type enterData struct {
-	Data []enterRoom `json:"data"`
-	Room *enterRoom  `json:"room"`
+	Data       []enterRoom `json:"data"`
+	Room       *enterRoom  `json:"room"`
+	RoomStatus any         `json:"room_status"`
 	// User 进房响应里的观众/主播用户对象;弹幕签名要主播 id_str(user.id_str)。
 	User *enterUser `json:"user"`
 }
@@ -55,6 +56,12 @@ type enterData struct {
 type enterRoom struct {
 	IDStr           any             `json:"id_str"`
 	ID              any             `json:"id"`
+	Status          any             `json:"status"`
+	Title           any             `json:"title"`
+	Cover           any             `json:"cover"`
+	UserCount       any             `json:"user_count"`
+	OnlineUserCount any             `json:"online_user_count"`
+	RoomViewStats   map[string]any  `json:"room_view_stats"`
 	OwnerUserIDStr  any             `json:"owner_user_id_str"`
 	Owner           *enterUser      `json:"owner"`
 	StreamURL       json.RawMessage `json:"stream_url"`
@@ -62,7 +69,10 @@ type enterRoom struct {
 
 // enterUser 进房响应里的用户对象(主播 id_str 供弹幕签名)。
 type enterUser struct {
-	IDStr any `json:"id_str"`
+	IDStr       any `json:"id_str"`
+	SecUID      any `json:"sec_uid"`
+	Nickname    any `json:"nickname"`
+	AvatarThumb any `json:"avatar_thumb"`
 }
 
 // reflowResponse reflow/info 响应:流在 data.room.stream_url 或 data.stream_url。

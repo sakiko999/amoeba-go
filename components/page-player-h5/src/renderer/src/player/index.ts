@@ -11,11 +11,13 @@ export { unlockAudioPlayback } from "./PlayableMedia.tsx"
 export { useMediaStream } from "./hooks/useMediaStream.ts"
 export {
   useStreamSelection,
+  streamOptionKey,
   isProgressiveVideo,
   isProgressiveAudio,
   isRtmp,
   isStreamingStream,
 } from "./hooks/useStreamSelection.ts"
+export type { QualityOption } from "./hooks/useStreamSelection.ts"
 export { useVideoElement, bindFullscreen } from "./hooks/useVideoElement.ts"
 export type { VideoPlayState, VideoOps, FullscreenApi } from "./hooks/useVideoElement.ts"
 export { createMediaClock, useMediaTime } from "./hooks/mediaClock.ts"

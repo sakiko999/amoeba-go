@@ -16,6 +16,7 @@ func TestChannelsDeclaration(t *testing.T) {
 		{"live:douyin:hot", "抖音直播热门", string(platform.KindLive)},
 		{"live:douyin:category", "抖音分区直播", string(platform.KindLive)},
 		{"live:douyin:categories", "抖音分区列表", string(platform.KindCategory)},
+		{"live:douyin", "抖音直播房间", string(platform.KindLive)},
 	}
 	if len(list) != len(want) {
 		t.Fatalf("channels = %d, want %d", len(list), len(want))

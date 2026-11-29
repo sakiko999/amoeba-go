@@ -2,6 +2,7 @@
   "name": "@tabs/page-vendor",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "description": "renderer 共享层（vendor://）：react/react-dom/@demo/ui 的预构建 ESM + import map manifest，供页面组件与宿主 UI 去重。",
   "scripts": {
     "build": "bun run scripts/build.ts"

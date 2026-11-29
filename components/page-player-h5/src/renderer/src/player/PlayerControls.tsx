@@ -31,6 +31,7 @@ import {
 } from "./controls/index.ts"
 import type { DanmakuControl } from "./controls/index.ts"
 import type { MediaClock } from "./hooks/mediaClock.ts"
+import type { QualityOption } from "./hooks/useStreamSelection.ts"
 import type { FullscreenApi, VideoOps, VideoPlayState } from "./hooks/useVideoElement.ts"
 import { TheaterIconButton } from "./theater.tsx"
 
@@ -46,6 +47,8 @@ export function PlayerControls({
   fullscreen,
   qualityOptions,
   activeQuality,
+  activeQualityLabel,
+  fallbackQuality,
   onQuality,
   danmakuControl,
   mode,
@@ -57,10 +60,12 @@ export function PlayerControls({
   /** 播放时钟(热字段外部 store):进度/时间控件各自按值订阅。 */
   clock: MediaClock
   fullscreen: FullscreenApi
-  /** 多档位列表(rate + quality);长度 < 2 时档位按钮不渲染。 */
-  qualityOptions: { rate: number; quality: string }[]
-  activeQuality?: number
-  onQuality: (rate: number) => void
+  /** 档位列表；< 2 档时展示只读清晰度。 */
+  qualityOptions: QualityOption[]
+  activeQuality?: string
+  activeQualityLabel?: string
+  fallbackQuality?: string
+  onQuality: (key: string) => void
   /** 弹幕开关;无弹幕流时不传,按钮不渲染。 */
   danmakuControl?: DanmakuControl
   /** 直播/点播模式(显式声明;宿主知道条目 kind,比等媒体元数据可靠)。 */
@@ -100,6 +105,8 @@ export function PlayerControls({
         <MediaQualityButton
           qualityOptions={qualityOptions}
           activeQuality={activeQuality}
+          activeQualityLabel={activeQualityLabel}
+          fallbackQuality={fallbackQuality}
           onQuality={onQuality}
           container={container}
         />

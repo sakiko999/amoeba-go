@@ -30,7 +30,7 @@ export function engineLabel(engine: EngineKind): string {
     case "hls":
       return "hls.js"
     case "flv":
-      return "flv.js"
+      return "mpegts.js"
     case "dash":
       return "dash.js"
     default:

@@ -1,7 +1,9 @@
-/** 分区卡片：携带 categoryInfo 打开对应分区页，不依赖外链路由。 */
+/** 分区卡片：Broadcast Studio 磨砂封面卡片，整卡可点击进入对应分区直播列表。 */
 
-import { Button } from "@demo/ui";
-import { useState } from "react";
+import { useState, type ReactElement } from "react";
+import { ArrowUpRight } from "lucide-react";
+import { platformColor, platformName } from "platform-icons";
+import { MediaCover } from "../patterns";
 import { openCategory } from "./api";
 import type { FeedItem } from "./types";
 
@@ -11,9 +13,11 @@ export function CategoryCard({
 }: {
   item: FeedItem;
   namespace: string;
-}): React.ReactElement {
+}): ReactElement {
   const [error, setError] = useState<string | null>(null);
   const target = categoryTargetOf(item);
+  const color = platformColor(namespace);
+  const name = platformName(namespace);
 
   const onOpen = (): void => {
     if (target === null) return;
@@ -29,33 +33,59 @@ export function CategoryCard({
   };
 
   return (
-    <article className="flex w-full gap-3 rounded-xl border bg-card p-3">
-      <div className="aspect-video w-36 shrink-0 overflow-hidden rounded-lg bg-accent">
-        {item.thumbnail !== undefined && item.thumbnail !== "" ? (
-          <img
-            src={item.thumbnail}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            referrerPolicy="no-referrer"
-            className="size-full object-cover"
-          />
-        ) : null}
-      </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <span className="line-clamp-2 text-sm font-medium">{item.title}</span>
+    <article
+      className={
+        "group relative flex flex-col overflow-hidden rounded-2xl border border-border/80 bg-card/90 shadow-xs transition-all" +
+        (target !== null
+          ? " hover:-translate-y-0.5 hover:border-border hover:shadow-md focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/40"
+          : " opacity-75")
+      }
+    >
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-12 -right-12 size-32 rounded-full opacity-15 blur-2xl transition-opacity duration-300 group-hover:opacity-35"
+        style={{
+          background: `radial-gradient(circle, ${color}, transparent 70%)`,
+        }}
+      />
+
+      <MediaCover
+        src={item.thumbnail}
+        fallbackText={item.title || name}
+        accentColor={color}
+        className="w-full rounded-none border-b border-border/50 ring-0"
+      />
+
+      <div className="relative flex flex-1 flex-col gap-1.5 p-3.5">
+        <div className="flex items-start justify-between gap-2">
+          <h3 className="line-clamp-1 text-sm font-semibold">
+            {target !== null ? (
+              <button
+                type="button"
+                onClick={onOpen}
+                className="text-left after:absolute after:inset-0 focus-visible:outline-none"
+              >
+                {item.title}
+              </button>
+            ) : (
+              item.title
+            )}
+          </h3>
+          {target !== null && (
+            <ArrowUpRight className="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground" />
+          )}
+        </div>
+
         {item.summary !== undefined && item.summary !== "" ? (
-          <span className="line-clamp-1 text-xs text-muted-foreground">{item.summary}</span>
-        ) : null}
-        {target !== null ? (
-          <Button size="sm" className="mt-auto w-fit" onClick={onOpen}>
-            查看直播间
-          </Button>
+          <p className="line-clamp-1 text-xs text-muted-foreground">{item.summary}</p>
         ) : (
-          <p className="mt-auto text-xs text-muted-foreground">该分区缺少列表参数</p>
+          <p className="text-xs text-muted-foreground">
+            {target !== null ? "进入该分区直播列表" : "该分区缺少列表参数"}
+          </p>
         )}
+
+        {error !== null && <p className="text-xs text-destructive">{error}</p>}
       </div>
-      {error !== null && <p className="text-xs text-red-500">{error}</p>}
     </article>
   );
 }
@@ -70,4 +100,3 @@ export function categoryTargetOf(
     info: item.categoryInfo,
   };
 }
-

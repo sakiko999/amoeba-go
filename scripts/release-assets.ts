@@ -19,17 +19,19 @@ if (!existsSync(join(vendor, "manifest.json"))) {
 await rm(embedded, { recursive: true, force: true });
 await mkdir(join(embedded, "pages"), { recursive: true });
 
-const pages: string[] = [];
-for (const entry of readdirSync(join(root, "components"), { withFileTypes: true })) {
-  if (!entry.isDirectory()) continue;
-  const out = join(root, "components", entry.name, "out");
-  if (!existsSync(join(out, "page", "component.json"))) continue;
-  await cp(out, join(embedded, "pages", entry.name), { recursive: true });
-  pages.push(entry.name);
-}
-if (pages.length === 0) throw new Error("没有已构建的页面组件（先运行 bun run build 的页面阶段）");
+const pageDirs = readdirSync(join(root, "components"), { withFileTypes: true })
+  .filter((e) => e.isDirectory() && existsSync(join(root, "components", e.name, "out", "page", "component.json")))
+  .map((e) => e.name)
+  .sort();
 
-await cp(vendor, join(embedded, "vendor"), { recursive: true });
+if (pageDirs.length === 0) throw new Error("没有已构建的页面组件（先运行 bun run build 的页面阶段）");
+
+await Promise.all([
+  cp(vendor, join(embedded, "vendor"), { recursive: true }),
+  ...pageDirs.map((name) =>
+    cp(join(root, "components", name, "out"), join(embedded, "pages", name), { recursive: true }),
+  ),
+]);
 
 const hash = createHash("sha256");
 const walk = (dir: string): string[] =>
@@ -43,4 +45,4 @@ for (const file of walk(embedded).sort()) {
 }
 
 await writeFile(join(embedded, "digest"), `${hash.digest("hex")}\n`);
-console.log(`embedded assets: ${pages.join(", ")}`);
+console.log(`embedded assets: ${pageDirs.join(", ")}`);

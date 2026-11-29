@@ -4,8 +4,14 @@
 package huya
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
+
+	"mygo-host/platform"
 )
 
 func TestParseProfile(t *testing.T) {
@@ -154,4 +160,65 @@ func deref(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+type huyaRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f huyaRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestResolveLivePlayHeaderAndLinesTable(t *testing.T) {
+	cases := []struct {
+		name      string
+		body      string
+		wantCount int
+		wantErr   bool
+	}{
+		{
+			name:      "hls_and_flv_keep_play_ua",
+			body:      `{"status":200,"data":{"stream":{"hls":{"multiLine":[{"cdnType":"TX","url":"https://hls.example/1.m3u8"}]},"flv":{"multiLine":[{"cdnType":"AL","url":"https://flv.example/1.flv"}]}}}}`,
+			wantCount: 1,
+		},
+		{
+			name:      "flv_fallback_keeps_play_ua",
+			body:      `{"status":200,"data":{"stream":{"flv":{"multiLine":[{"cdnType":"TX","url":"https://flv.example/2.flv"}]}}}}`,
+			wantCount: 1,
+		},
+		{
+			name:    "empty_cdn_lines_error",
+			body:    `{"status":200,"data":{"stream":{"hls":{"multiLine":[]},"flv":{"multiLine":[]}}}}`,
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sc := &platform.ServiceContext{
+				HTTP: &platform.HostClient{HTTP: &http.Client{Transport: huyaRoundTripFunc(func(_ *http.Request) (*http.Response, error) {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader(tc.body)),
+					}, nil
+				})}},
+			}
+			streams, err := resolveLivePlay(context.Background(), sc, "11342412")
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error, got %+v", streams)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(streams) != tc.wantCount {
+				t.Fatalf("len(streams) = %d, want %d", len(streams), tc.wantCount)
+			}
+			for i, s := range streams {
+				if s.Headers["user-agent"] != playUA {
+					t.Errorf("streams[%d] user-agent = %q, want %q", i, s.Headers["user-agent"], playUA)
+				}
+			}
+		})
+	}
 }
