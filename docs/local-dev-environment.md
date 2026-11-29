@@ -127,8 +127,9 @@ release,mygo_nodownload,mygo_noinspector`。验证:`PE subsystem` 读出来是 2
 
 现在 `main.go` 统一 `mygo.App.SetName("amoeba-go")`,并在 dev 构建
 (`mygo.IsDev()`)下用 `SetPath` 把 userData/cache 改到 `amoeba-go-dev`(sqlite、
-缓存、主题各写各的);载具 profile 根(`profileRoot`)与凭据镜像
-(`credentialsPath` → `%APPDATA%\amoeba-go\credentials.json`)都指回正式版。代价:
+缓存、主题各写各的);载具 profile 根(`profileRoot`)与用户数据
+(`sharedDataPath` → `%APPDATA%\amoeba-go\credentials.json`、`subscriptions.json`)
+都指回正式版。代价:
 WebView2 user data folder 不能并发——同一平台的载具别在正式版与 dev 同时跑,
 否则第二个进程等不到 `DevToolsActivePort`。
 

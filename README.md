@@ -53,11 +53,12 @@ go test ./...      # Go 侧
 
 dev 与正式版的数据目录：
 
-- 正式版（安装/便携）：`%APPDATA%\amoeba-go`（`credentials.json`、`provider-cache`、
-  `host-state.json`）、`%LOCALAPPDATA%\amoeba-go`（载具 profile、内嵌资源解包）。
+- 正式版（安装/便携）：`%APPDATA%\amoeba-go`（`credentials.json`、`subscriptions.json`、
+  `provider-cache`、`host-state.json`）、`%LOCALAPPDATA%\amoeba-go`（载具 profile、内嵌资源解包）。
 - dev（`bun run dev` / dlv）：`%APPDATA%\amoeba-go-dev`、`%LOCALAPPDATA%\amoeba-go-dev`，
-  但**载具 profile 与 `credentials.json` 都共用正式版**（后者仍是
-  `%APPDATA%\amoeba-go\credentials.json`）——正式版扫码登录后，dev 实例不用重新登录，
+  但**载具 profile、`credentials.json` 与 `subscriptions.json` 都共用正式版**
+  （后两者仍是 `%APPDATA%\amoeba-go\credentials.json`、`subscriptions.json`）——
+  正式版扫码登录后，dev 实例不用重新登录；订阅也在两边实时同步。
   登录态页也直接显示已登录。`-profile <dir>` 可指定别的载具根；`-anon`
   强制匿名（dev 默认开启，避免平台请求高频带登录凭证触发风控；只影响请求，
   不影响登录态展示）。

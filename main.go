@@ -107,7 +107,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	creds := platform.NewCredentials(credentialsPath(userData))
+	creds := platform.NewCredentials(sharedDataPath(userData, "credentials.json"))
 	creds.SetAnonymous(*anonFlag)
 	sc := &platform.ServiceContext{
 		Logf:    log.Printf,
@@ -142,7 +142,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	subSvc, subComp, err := subscriptions.NewService(filepath.Join(userData, "subscriptions.json"), mgr, mgr.EmitSubscriptionsChanged)
+	subSvc, subComp, err := subscriptions.NewService(sharedDataPath(userData, "subscriptions.json"), mgr, mgr.EmitSubscriptionsChanged)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -275,21 +275,22 @@ func devPath(base string, err error) string {
 	return filepath.Join(base, devDir)
 }
 
-// credentialsPath 凭据镜像路径:dev 与正式版共用同一份(扫码登录/手填密钥
-// 两边立即可见),其余 userData(sqlite/缓存/主题)仍各自隔离。
-func credentialsPath(userData string) string {
+// sharedDataPath dev 与正式版共用且实时互写的 userData 文件路径。订阅与
+// 凭据属于同一类用户数据:在正式版新增/取消订阅,dev 立即可见;其余
+// userData(sqlite/缓存/主题)仍各自隔离。
+func sharedDataPath(userData, name string) string {
 	if mygo.IsDev() {
 		if base, err := os.UserConfigDir(); err == nil {
-			return filepath.Join(base, appName, "credentials.json")
+			return filepath.Join(base, appName, name)
 		}
 	}
-	return filepath.Join(userData, "credentials.json")
+	return filepath.Join(userData, name)
 }
 
 // profileRoot 载具 profile 根目录(各平台 WebView2 user data folder 的父目录)。
 // 显式 flag 优先;dev 构建默认复用正式版 profile —— 用户在安装版扫码登录后,
 // dev 实例直接可用登录态,不必重复扫码。credentials.json 也共用正式版(见
-// credentialsPath);sqlite/缓存/主题仍在 dev 自己的 userData 下。
+// sharedDataPath);sqlite/缓存/主题仍在 dev 自己的 userData 下。
 // ⚠️ WebView2 user data folder 不能并发:正式版与 dev 不要同时跑同一个平台的载具
 // (第二个进程会等不到 DevToolsActivePort)。
 func profileRoot(flagValue, cacheDir string) string {
