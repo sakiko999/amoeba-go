@@ -19,6 +19,8 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - run: go mod download
+
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
