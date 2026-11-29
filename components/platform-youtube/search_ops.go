@@ -1,5 +1,5 @@
-// youtube search op:live=搜正在直播(searchYouTubeLive,保持搜索相关性
-// 不做观看数排序),entity=搜频道(searchYouTubeChannels)。
+// youtube search op:仅 entity=搜频道(searchYouTubeChannels)。
+// 直播信息作为 entity 的补充字段,不提供独立「搜直播间」。
 
 package youtube
 
@@ -11,20 +11,8 @@ import (
 
 func searchOps(sc *platform.ServiceContext) platform.Ops {
 	return platform.SearchOps(platform.SearchSpec{
-		Scopes: []platform.SearchScope{platform.SearchLive, platform.SearchEntity},
+		Scopes: []platform.SearchScope{platform.SearchEntity},
 		Search: func(ctx context.Context, p platform.SearchParams) (platform.FetchPage, error) {
-			if p.Scope == platform.SearchLive {
-				hits, err := searchYouTubeLive(ctx, sc, p.Keyword)
-				if err != nil {
-					return platform.FetchPage{}, err
-				}
-				now := sc.NowMs()
-				items := make([]platform.Item, 0, len(hits))
-				for _, hit := range hits {
-					items = append(items, youtubeLiveHitToLive("youtube:search-live", hit, now))
-				}
-				return platform.FetchPage{Items: items}, nil
-			}
 			hits, err := searchYouTubeChannels(ctx, sc, p.Keyword)
 			if err != nil {
 				return platform.FetchPage{}, err

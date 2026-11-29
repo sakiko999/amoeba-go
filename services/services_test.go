@@ -103,19 +103,18 @@ func TestUnknownOpError(t *testing.T) {
 	}
 }
 
-// search op 的网关发现面:五平台双 scope、weibo/xhs/douyin/apple 仅 entity,
-// 其余平台无 search.* tag 与 search op。
+// search op 的网关发现面:各平台仅 entity;其余平台无 search.* tag 与 search op。
 func TestSearchOpRegistration(t *testing.T) {
 	gw, err := Activate(testContext(t), testManager(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	wantTags := map[string][]string{
-		"bili":    {"search.live", "search.entity"},
-		"douyu":   {"search.live", "search.entity"},
-		"huya":    {"search.live", "search.entity"},
-		"youtube": {"search.live", "search.entity"},
-		"twitch":  {"search.live", "search.entity"},
+		"bili":    {"search.entity"},
+		"douyu":   {"search.entity"},
+		"huya":    {"search.entity"},
+		"youtube": {"search.entity"},
+		"twitch":  {"search.entity"},
 		"weibo":   {"search.entity"},
 		"xhs":     {"search.entity"},
 		"douyin":  {"search.entity"},

@@ -48,9 +48,9 @@ func fakeGateway(t *testing.T) *gateway.Gateway {
 	}
 	must(gw.Register(platform.Spec{
 		Namespace: "fast", Label: "快平台",
-		Tags: []string{"platform.data", "search.live", "search.entity"},
+		Tags: []string{"platform.data", "search.entity"},
 		Ops: stubOps(platform.SearchSpec{
-			Scopes: []platform.SearchScope{platform.SearchLive, platform.SearchEntity},
+			Scopes: []platform.SearchScope{platform.SearchEntity},
 			Search: func(ctx context.Context, p platform.SearchParams) (platform.FetchPage, error) {
 				return platform.FetchPage{Items: []platform.Item{item("f1"), item("f2")}}, nil
 			},
@@ -58,9 +58,9 @@ func fakeGateway(t *testing.T) *gateway.Gateway {
 	}))
 	must(gw.Register(platform.Spec{
 		Namespace: "slow", Label: "慢平台",
-		Tags: []string{"platform.data", "search.live", "search.entity"},
+		Tags: []string{"platform.data", "search.entity"},
 		Ops: stubOps(platform.SearchSpec{
-			Scopes: []platform.SearchScope{platform.SearchLive, platform.SearchEntity},
+			Scopes: []platform.SearchScope{platform.SearchEntity},
 			Search: func(ctx context.Context, p platform.SearchParams) (platform.FetchPage, error) {
 				select {
 				case <-time.After(50 * time.Millisecond):
@@ -73,9 +73,9 @@ func fakeGateway(t *testing.T) *gateway.Gateway {
 	}))
 	must(gw.Register(platform.Spec{
 		Namespace: "failer", Label: "失败平台",
-		Tags: []string{"platform.data", "search.live", "search.entity"},
+		Tags: []string{"platform.data", "search.entity"},
 		Ops: stubOps(platform.SearchSpec{
-			Scopes: []platform.SearchScope{platform.SearchLive, platform.SearchEntity},
+			Scopes: []platform.SearchScope{platform.SearchEntity},
 			Search: func(ctx context.Context, p platform.SearchParams) (platform.FetchPage, error) {
 				return platform.FetchPage{}, errors.New("上游 500")
 			},
@@ -104,16 +104,17 @@ func fakeGateway(t *testing.T) *gateway.Gateway {
 
 func TestSourcesDiscovery(t *testing.T) {
 	svc := newSvc(t, fakeGateway(t))
-	live, err := svc.Sources(context.Background(), platform.SearchLive)
+	sources, err := svc.Sources(context.Background(), platform.SearchEntity)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(live) != 3 || live[0].Namespace != "failer" || live[1].Namespace != "fast" || live[2].Namespace != "slow" {
-		t.Errorf("live sources = %+v, want failer/fast/slow(按 namespace 序)", live)
+	want := "chonly,failer,fast,slow"
+	if got := strings.Join(names(sources), ","); got != want {
+		t.Errorf("entity sources = %s, want %s(按 namespace 序)", got, want)
 	}
-	channel, _ := svc.Sources(context.Background(), platform.SearchEntity)
-	if len(channel) != 4 || !strings.Contains(strings.Join(names(channel), ","), "chonly") {
-		t.Errorf("channel sources = %v", names(channel))
+	// meta 只有同名的 metadata search op,没有 search.* tag,不参与聚合。
+	if strings.Contains(strings.Join(names(sources), ","), "meta") {
+		t.Errorf("meta 不应被发现: %v", names(sources))
 	}
 }
 
@@ -159,9 +160,9 @@ func TestRunFanoutAndErrors(t *testing.T) {
 // Result.Groups 按声明顺序(慢平台后完成也排在 Sources 位置)。
 func TestRunGroupOrder(t *testing.T) {
 	svc := newSvc(t, fakeGateway(t))
-	sources, _ := svc.Sources(context.Background(), platform.SearchLive)
-	result := svc.run(context.Background(), QueryParams{Keyword: "x", Scope: platform.SearchLive}, sources, nil)
-	want := []string{"failer", "fast", "slow"}
+	sources, _ := svc.Sources(context.Background(), platform.SearchEntity)
+	result := svc.run(context.Background(), QueryParams{Keyword: "x", Scope: platform.SearchEntity}, sources, nil)
+	want := []string{"chonly", "failer", "fast", "slow"}
 	for i, ns := range want {
 		if result.Groups[i].Namespace != ns {
 			t.Errorf("groups[%d] = %s, want %s", i, result.Groups[i].Namespace, ns)
@@ -171,9 +172,9 @@ func TestRunGroupOrder(t *testing.T) {
 
 func TestRunEmitErrorCancelsRest(t *testing.T) {
 	svc := newSvc(t, fakeGateway(t))
-	sources, _ := svc.Sources(context.Background(), platform.SearchLive)
+	sources, _ := svc.Sources(context.Background(), platform.SearchEntity)
 	var seen int
-	result := svc.run(context.Background(), QueryParams{Keyword: "x", Scope: platform.SearchLive}, sources,
+	result := svc.run(context.Background(), QueryParams{Keyword: "x", Scope: platform.SearchEntity}, sources,
 		func(g PlatformGroup) error {
 			seen++
 			return errors.New("page stopped listening") // 首组后停听
@@ -197,8 +198,8 @@ func TestRunTimeout(t *testing.T) {
 	perPlatformTimeout = 20 * time.Millisecond
 	t.Cleanup(func() { perPlatformTimeout = old })
 	svc := newSvc(t, fakeGateway(t))
-	sources, _ := svc.Sources(context.Background(), platform.SearchLive)
-	result := svc.run(context.Background(), QueryParams{Keyword: "x", Scope: platform.SearchLive}, sources, nil)
+	sources, _ := svc.Sources(context.Background(), platform.SearchEntity)
+	result := svc.run(context.Background(), QueryParams{Keyword: "x", Scope: platform.SearchEntity}, sources, nil)
 	byNS := map[string]PlatformGroup{}
 	for _, g := range result.Groups {
 		byNS[g.Namespace] = g
@@ -225,7 +226,7 @@ func TestPlatformTimeoutOverride(t *testing.T) {
 
 func TestQueryValidationAndFilter(t *testing.T) {
 	svc := newSvc(t, fakeGateway(t))
-	if _, err := svc.Query(context.Background(), QueryParams{Keyword: " ", Scope: platform.SearchLive}, nil); err == nil {
+	if _, err := svc.Query(context.Background(), QueryParams{Keyword: " ", Scope: platform.SearchEntity}, nil); err == nil {
 		t.Error("空 keyword 应报错")
 	}
 	result, err := svc.Query(context.Background(), QueryParams{Keyword: "x", Scope: "video"}, nil)
@@ -262,9 +263,9 @@ func TestQueryCacheHit(t *testing.T) {
 	gw := gateway.New(func(string, ...any) {})
 	if err := gw.Register(platform.Spec{
 		Namespace: "fast", Label: "快平台",
-		Tags: []string{"platform.data", "search.live", "search.entity"},
+		Tags: []string{"platform.data", "search.entity"},
 		Ops: stubOps(platform.SearchSpec{
-			Scopes: []platform.SearchScope{platform.SearchLive, platform.SearchEntity},
+			Scopes: []platform.SearchScope{platform.SearchEntity},
 			Search: func(ctx context.Context, p platform.SearchParams) (platform.FetchPage, error) {
 				calls++
 				return platform.FetchPage{Items: []platform.Item{item("f1")}}, nil

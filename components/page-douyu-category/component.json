@@ -1,0 +1,8 @@
+{
+  "id": "douyu-category",
+  "kind": "page",
+  "name": "斗鱼分区",
+  "version": "0.1.0",
+  "color": "#ff7a00",
+  "entry": "renderer/index.html"
+}

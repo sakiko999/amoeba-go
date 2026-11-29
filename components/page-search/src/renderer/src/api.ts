@@ -115,6 +115,10 @@ export async function openExternal(url: string): Promise<void> {
   await bridge().call("Tabs.OpenExternal", url);
 }
 
+export async function openPage(kind: string): Promise<void> {
+  await bridge().call("Tabs.Create", kind);
+}
+
 export function query(
   params: QueryParams,
   onGroup: (group: PlatformGroup) => void,

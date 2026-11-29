@@ -102,24 +102,6 @@ func searchAnchors(ctx context.Context, sc *platform.ServiceContext, keyword str
 	return items, nil
 }
 
-// searchRooms 搜房间(v=4;rows 上限 100,start 为 (page-1)*rows)。
-func searchRooms(ctx context.Context, sc *platform.ServiceContext, keyword string, page, pageSize int) ([]platform.Item, error) {
-	rows := clampInt(pageSize, 1, 100)
-	res, err := fetchSearch(ctx, sc, keyword, 4, rows, (page-1)*rows)
-	if err != nil {
-		return nil, err
-	}
-	rooms, anchors := res.bucket("3"), res.bucket("1")
-	t := sc.NowMs()
-	items := make([]platform.Item, 0, len(rooms))
-	for _, row := range rooms {
-		if item := mapSearchRoom(row, anchors, t); item != nil {
-			items = append(items, *item)
-		}
-	}
-	return items, nil
-}
-
 func clampInt(v, low, high int) int {
 	if v < low {
 		return low

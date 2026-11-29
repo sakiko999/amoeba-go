@@ -53,15 +53,16 @@ func parseDanmakuArgs(html, roomID string) (danmakuArgs, error) {
 }
 
 func matchNumber(html string, re *regexp.Regexp) int64 {
-	m := re.FindStringSubmatch(html)
-	if len(m) < 2 {
-		return 0
+	for _, m := range re.FindAllStringSubmatch(html, -1) {
+		if len(m) < 2 {
+			continue
+		}
+		n, err := strconv.ParseInt(m[1], 10, 64)
+		if err == nil && n != 0 {
+			return n
+		}
 	}
-	n, err := strconv.ParseInt(m[1], 10, 64)
-	if err != nil {
-		return 0
-	}
-	return n
+	return 0
 }
 
 // fetchDanmakuArgs 取房间页(移动 UA)。

@@ -23,7 +23,7 @@ func playback(sc *platform.ServiceContext) *platform.Playback {
 			return resolveLivePlay(ctx, sc, id)
 		},
 		GetDanmaku: func(id string, _ platform.DanmakuInfo) platform.DanmakuStream {
-			return danmakuStream(sc, id)
+			return platform.SharedDanmaku("huya", id, "live", danmakuStream(sc, id))
 		},
 	}
 }

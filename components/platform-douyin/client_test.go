@@ -370,6 +370,31 @@ func TestFetchRoomHTTPError(t *testing.T) {
 	}
 }
 
+func TestFetchDanmakuRoomRequiresLongIDAndOwner(t *testing.T) {
+	withLiveServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/webcast/room/web/enter/":
+			w.Write([]byte(`{"status_code":0,"data":{"data":[{"id_str":"7300000000000000001","owner_user_id_str":"9001"}]}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	room, err := fetchDanmakuRoom(context.Background(), testContext(), "6753235366")
+	if err != nil || room.roomID != "7300000000000000001" || room.userID != "9001" {
+		t.Fatalf("room = %+v, err = %v", room, err)
+	}
+
+	withLiveServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/webcast/room/web/enter/" {
+			w.Write([]byte(`{"status_code":0,"data":{"data":[{"id_str":"7300000000000000001"}]}}`))
+		}
+	})
+	if _, err := fetchDanmakuRoom(context.Background(), testContext(), "6753235366"); err == nil ||
+		!strings.Contains(err.Error(), "主播 id_str") {
+		t.Fatalf("缺主播 id_str 应报错,得到 %v", err)
+	}
+}
+
 // enter 失败后 reflow 按 TS 语义补抓一次 enter;仍失败再降级 HTML,最终错误是 HTML 层。
 func TestResolveLiveStreamsHTMLAfterEnterFailure(t *testing.T) {
 	enterCalls, htmlCalls := 0, 0

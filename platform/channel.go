@@ -4,7 +4,10 @@
 
 package platform
 
-import "context"
+import (
+	"context"
+	"encoding/json"
+)
 
 // SourceInfo 渠道实例化参数(如 {uid} / {roomIds})。
 type SourceInfo map[string]string
@@ -17,10 +20,25 @@ type SourceInfoField struct {
 	Placeholder *string `json:"placeholder,omitempty"`
 }
 
-// FetchResult 一次抓取:条目 + 上游真实总数(可选)。
+// FetchResult 一次抓取:条目 + 可选的翻页信息(首屏也要带,页面靠它决定
+// 是否显示「加载更多」)。
 type FetchResult struct {
-	Items []Item `json:"items"`
-	Total *int   `json:"total,omitempty"`
+	Items   []Item  `json:"items"`
+	Total   *int    `json:"total,omitempty"`
+	Cursor  *string `json:"cursor,omitempty"`
+	HasMore *bool   `json:"hasMore,omitempty"`
+}
+
+func (r FetchResult) MarshalJSON() ([]byte, error) {
+	type plain FetchResult
+	items := r.Items
+	if items == nil {
+		items = []Item{}
+	}
+	return json.Marshal(struct {
+		plain
+		Items []Item `json:"items"`
+	}{plain: plain(r), Items: items})
 }
 
 // FetchPage 翻页结果:cursor 省略 = 没有更多。
@@ -29,6 +47,18 @@ type FetchPage struct {
 	Total   *int    `json:"total,omitempty"`
 	Cursor  *string `json:"cursor,omitempty"`
 	HasMore *bool   `json:"hasMore,omitempty"`
+}
+
+func (p FetchPage) MarshalJSON() ([]byte, error) {
+	type plain FetchPage
+	items := p.Items
+	if items == nil {
+		items = []Item{}
+	}
+	return json.Marshal(struct {
+		plain
+		Items []Item `json:"items"`
+	}{plain: plain(p), Items: items})
 }
 
 // DataSource 实例化后的数据源(行为载体)。
@@ -116,7 +146,7 @@ func (s *apiFetchSource) Fetch(ctx context.Context) (FetchResult, error) {
 	if err != nil {
 		return FetchResult{}, err
 	}
-	return FetchResult{Items: page.Items, Total: page.Total}, nil
+	return FetchResult{Items: page.Items, Total: page.Total, HasMore: page.HasMore}, nil
 }
 
 type apiSource struct {
@@ -129,7 +159,14 @@ func (s *apiSource) Fetch(ctx context.Context) (FetchResult, error) {
 	if err != nil {
 		return FetchResult{}, err
 	}
-	return FetchResult{Items: page.Items, Total: page.Total}, nil
+	result := FetchResult{Items: page.Items, Total: page.Total, HasMore: page.HasMore}
+	if page.HasMore == nil {
+		result.HasMore = Bool(len(page.Items) > 0)
+	}
+	if *result.HasMore {
+		result.Cursor = Str(itoa(s.spec.Pageable.First))
+	}
+	return result, nil
 }
 
 // FetchMore 数值游标翻页(spec.Pageable 非 nil 才会挂到本类型上)。
@@ -145,8 +182,8 @@ func (s *apiSource) FetchMore(ctx context.Context, cursor string, existing int) 
 	}
 	result := FetchPage{Items: page.Items, Total: page.Total}
 	hasMore := page.HasMore
-	if hasMore == nil && len(page.Items) > 0 {
-		hasMore = Bool(true)
+	if hasMore == nil {
+		hasMore = Bool(len(page.Items) > 0)
 	}
 	if hasMore != nil && *hasMore {
 		result.Cursor = Str(itoa(n + p.Step))

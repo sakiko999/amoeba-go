@@ -34,7 +34,9 @@ func New() *WebView {
 
 // Init 在 app ready 后创建隐藏窗口并等待页面就绪。只能调用一次;
 // 窗口创建失败时 Call 永远返回该错误(签名平台降级,不影响其他能力)。
-func (r *WebView) Init() {
+// parent 非 nil 时做成它的子窗口:主窗口关闭会连带销毁本窗口,mygo 才能
+// 判定「最后一个窗口已关闭」并退出(否则隐藏窗口会让进程常驻)。
+func (r *WebView) Init(parent *mygo.Window) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	select {
@@ -46,6 +48,7 @@ func (r *WebView) Init() {
 		Title:  "js-runner",
 		URL:    "about:blank",
 		Hidden: true,
+		Parent: parent,
 		Width:  1,
 		Height: 1,
 	})

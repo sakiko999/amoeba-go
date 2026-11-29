@@ -158,11 +158,3 @@ func vodDanmakuStream(sc *platform.ServiceContext, videoID string) platform.Danm
 func commentsHasMore(page *gqlCommentsPage) bool {
 	return page.PageInfo != nil && page.PageInfo.HasNextPage != nil && *page.PageInfo.HasNextPage
 }
-
-// unimplementedLiveDanmaku 直播弹幕(IRC over WS)未实现:订阅即日志说明,静默无数据。
-func unimplementedLiveDanmaku(sc *platform.ServiceContext) platform.DanmakuStream {
-	return func(func([]platform.DanmakuItem)) func() {
-		sc.Log("twitch: 直播弹幕未实现(IRC 二期),本次订阅无数据")
-		return func() {}
-	}
-}

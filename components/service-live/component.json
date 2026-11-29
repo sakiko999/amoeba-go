@@ -1,0 +1,9 @@
+{
+  "id": "live",
+  "kind": "service",
+  "name": "直播发现服务",
+  "version": "0.1.0",
+  "inject": [
+    "api.gateway"
+  ]
+}

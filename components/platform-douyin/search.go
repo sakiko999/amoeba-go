@@ -1,6 +1,6 @@
-// douyin 搜索 op(scope=entity):先按抖音号/主页链接/sec_uid 匿名查号
-// (命中只返回单条),查不到再走关键词浏览器被动捕获。两条路径都不使用
-// a_bogus(TS 原文结论:给用户搜索加签名无效且偏离原行为)。
+// douyin 搜索 op:entity=先按抖音号/主页链接/sec_uid 匿名查号(命中只返回单条),
+// 查不到再走关键词浏览器被动捕获。不提供独立「搜直播间」。
+// 两条路径都不使用 a_bogus(TS 原文结论:给用户搜索加签名无效且偏离原行为)。
 
 package douyin
 
@@ -42,9 +42,21 @@ func searchUsers(ctx context.Context, sc *platform.ServiceContext, keyword strin
 		return nil, err
 	}
 	if hit != nil {
+		enrichLive(ctx, sc, hit)
 		return []platform.Item{userItem(*hit, sc.NowMs())}, nil
 	}
 	return searchByKeyword(ctx, sc, keyword)
+}
+
+// enrichLive 单条直查补直播状态;失败只记日志,直播信息是附加字段不阻塞搜索。
+// 关键词捕获路径不逐条补:一次搜索 20 条会放大成 20 次签名请求,容易触发风控。
+func enrichLive(ctx context.Context, sc *platform.ServiceContext, hit *userHit) {
+	info, err := fetchLiveInfo(ctx, sc, hit.secUID)
+	if err != nil {
+		sc.Log("douyin: 查询直播状态失败(%s): %v", hit.secUID, err)
+		return
+	}
+	hit.live = &info
 }
 
 // lookupByAccount 归一输入:主页链接/裸 sec_uid 直接命中(昵称取末 8 位),

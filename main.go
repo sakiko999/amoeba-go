@@ -7,7 +7,9 @@
 package main
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"flag"
 	"io/fs"
 	"log"
@@ -17,11 +19,14 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/fetch"
+	"github.com/egoist/mygo/plugins/sqlite"
+	"github.com/egoist/mygo/plugins/websocket"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-host/components/service-browser"
 	"mygo-host/components/service-credentials"
 	"mygo-host/components/service-jsrunner"
+	"mygo-host/components/service-live"
 	"mygo-host/components/service-player"
 	"mygo-host/components/service-profile"
 	"mygo-host/components/service-search"
@@ -40,8 +45,22 @@ func main() {
 	}
 	pagesFlag := flag.String("pages", "", "内置页面组件根目录(每子目录一个组件包;多个根用 ; 分隔;默认读内嵌资源)")
 	vendorFlag := flag.String("vendor", "", "vendor:// 共享层目录(默认读内嵌资源)")
+	profileFlag := flag.String("profile", "", "载具 profile 根目录(默认:正式版 %LOCALAPPDATA%\\amoeba-go\\browser-carrier;dev 构建复用正式版登录态)")
+	// dev 默认匿名:开发/调试时对平台接口的调用频繁,带登录凭证易触发风控;
+	// 正式版默认带登录态(低频真实使用,登录态能拿到更稳的流)。-anon=false 可覆盖。
+	anonFlag := flag.Bool("anon", mygo.IsDev(), "平台请求强制匿名(不带登录 cookie;高频测试时防风控)")
 	flag.Parse()
 
+	// App.Name 决定 userData/cache 目录名。固定为 amoeba-go 而非可执行文件名:
+	// release 的 exe 叫 amoeba-go.exe 本就如此;dev 跑 go run 时二进制叫 mygo-host,
+	// 不固定的话两套目录互不可见(见 profileRoot)。
+	mygo.App.SetName(appName)
+	if mygo.IsDev() {
+		// dev 实例的 userData/cache 与正式版隔离(sqlite/缓存/主题各写各的),
+		// 只共享载具 profile(登录态),见 profileRoot。
+		mygo.App.SetPath(mygo.PathUserData, devPath(os.UserConfigDir()))
+		mygo.App.SetPath(mygo.PathCache, devPath(os.UserCacheDir()))
+	}
 	userData, err := mygo.App.Path(mygo.PathUserData)
 	if err != nil {
 		log.Fatal(err)
@@ -50,6 +69,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	installNativeLibs(cacheDir)
 	pagesDirs, vendorDir := resolveAssets(*pagesFlag, *vendorFlag, cacheDir)
 	theme := newThemeStore(filepath.Join(userData, "host-state.json"))
 	// 亮暗源对齐宿主主题（须在 App.Run 前）：页面 prefers-color-scheme/mygo 原生菜单
@@ -60,8 +80,12 @@ func main() {
 	// 请求出口(hostFetch.ts)与之后页面抓取都靠它。所有 trusted 页面(含外部安装的
 	// 页面组件)都可调用 —— 页面本就可载任意 JS,不构成额外权限升级。
 	mygo.Use(fetch.Plugin)
+	// websocket:弹幕等长连接从 Go 建连(可带 Cookie/Origin 等握手头,不受页面 CSP 限制)。
+	mygo.Use(websocket.Plugin)
+	// sqlite:页面组件的本地库(native 模块按需加载,release 构建须随 exe 带上)。
+	mygo.Use(sqlite.Plugin)
 
-	browserPool, browserComp, err := browser.NewPoolService(filepath.Join(cacheDir, "browser-carrier"), log.Printf)
+	browserPool, browserComp, err := browser.NewPoolService(profileRoot(*profileFlag, cacheDir), log.Printf)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -81,7 +105,8 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	creds := platform.NewCredentials(filepath.Join(userData, "credentials.json"))
+	creds := platform.NewCredentials(credentialsPath(userData))
+	creds.SetAnonymous(*anonFlag)
 	sc := &platform.ServiceContext{
 		Logf:    log.Printf,
 		HTTP:    platform.NewHostClient(),
@@ -111,7 +136,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if _, err := services.Activate(sc, comps, jsSvc, playerComp, searchComp, profileComp, browserComp, credComp); err != nil {
+	liveSvc, liveComp, err := live.NewService(mgr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if _, err := services.Activate(sc, comps, jsSvc, playerComp, searchComp, profileComp, liveComp, browserComp, credComp); err != nil {
 		log.Fatal(err)
 	}
 
@@ -127,6 +156,7 @@ func main() {
 	mygo.BindAs("Search", searchSvc)
 	mygo.BindAs("Player", playerSvc)
 	mygo.BindAs("Profile", profileSvc)
+	mygo.BindAs("Live", liveSvc)
 	mygo.BindAs("Credentials", credSvc)
 
 	web, err := fs.Sub(chromeDist, "web/chrome/dist")
@@ -151,13 +181,16 @@ func main() {
 			Hidden: true,
 		})
 		mgr.Attach(win)
-		js.Init()
+		// jsrunner 的隐藏窗口挂成主窗口子窗口:主窗口关闭会连带销毁它,
+		// 否则它会留在 mygo 窗口列表里,关主窗口后进程不退出、载具不清理。
+		js.Init(win)
 		if err := mgr.Start(); err != nil {
 			log.Fatal(err)
 		}
 	})
 	mygo.App.OnQuit(func() { browserPool.StopAll() })
 	if err := mygo.App.Run(); err != nil {
+		browserPool.StopAll()
 		log.Fatal(err)
 	}
 }
@@ -212,4 +245,107 @@ func discoverPages() []string {
 		}
 	}
 	return roots
+}
+
+// appName 固定的应用名(userData/cache 子目录名)。安装版 exe 也叫 amoeba-go.exe,
+// 两边一致,dev 与正式版才落在同一个父目录下。
+const appName = "amoeba-go"
+
+// devDir dev 实例独立的 userData/cache 目录名(与正式版 amoeba-go 平级)。
+const devDir = "amoeba-go-dev"
+
+// devPath 把系统配置/缓存目录映射到 dev 专属子目录。
+func devPath(base string, err error) string {
+	if err != nil || base == "" {
+		base = os.TempDir()
+	}
+	return filepath.Join(base, devDir)
+}
+
+// credentialsPath 凭据镜像路径:dev 与正式版共用同一份(扫码登录/手填密钥
+// 两边立即可见),其余 userData(sqlite/缓存/主题)仍各自隔离。
+func credentialsPath(userData string) string {
+	if mygo.IsDev() {
+		if base, err := os.UserConfigDir(); err == nil {
+			return filepath.Join(base, appName, "credentials.json")
+		}
+	}
+	return filepath.Join(userData, "credentials.json")
+}
+
+// profileRoot 载具 profile 根目录(各平台 WebView2 user data folder 的父目录)。
+// 显式 flag 优先;dev 构建默认复用正式版 profile —— 用户在安装版扫码登录后,
+// dev 实例直接可用登录态,不必重复扫码。credentials.json 也共用正式版(见
+// credentialsPath);sqlite/缓存/主题仍在 dev 自己的 userData 下。
+// ⚠️ WebView2 user data folder 不能并发:正式版与 dev 不要同时跑同一个平台的载具
+// (第二个进程会等不到 DevToolsActivePort)。
+func profileRoot(flagValue, cacheDir string) string {
+	if flagValue != "" {
+		return flagValue
+	}
+	if !mygo.IsDev() {
+		return filepath.Join(cacheDir, "browser-carrier")
+	}
+	if base, err := os.UserCacheDir(); err == nil {
+		return filepath.Join(base, appName, "browser-carrier")
+	}
+	return filepath.Join(cacheDir, "browser-carrier")
+}
+
+// nativeDir 内嵌 native 库的解包目录(按文件内容 hash 版本化,避免 dll 被锁时
+// 无法覆盖:升级后新 hash 目录,旧目录留着不碍事)。
+const nativeDir = "native"
+
+// installNativeLibs 把内嵌的 native 库解包到缓存,并用 MYGO_NATIVE_<NAME> 指给
+// ffi(ffi 按「环境变量优先」找库,见 mygo/ffi.Library.Path)。只在内容变化时重写。
+// dev 构建无内嵌(走 ffi 自己的下载路径),直接返回。
+func installNativeLibs(cacheDir string) {
+	embedded, ok := nativeEntries()
+	if !ok {
+		return
+	}
+	entries, err := fs.ReadDir(embedded, ".")
+	if err != nil {
+		log.Printf("native: 读取内嵌清单失败: %v", err)
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		data, err := fs.ReadFile(embedded, entry.Name())
+		if err != nil {
+			log.Printf("native: 读取 %s 失败: %v", entry.Name(), err)
+			continue
+		}
+		sum := sha256.Sum256(data)
+		dir := filepath.Join(cacheDir, nativeDir, hex.EncodeToString(sum[:8]))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			log.Printf("native: 创建解包目录失败: %v", err)
+			continue
+		}
+		target := filepath.Join(dir, entry.Name())
+		if _, err := os.Stat(target); err != nil {
+			if err := os.WriteFile(target, data, 0o644); err != nil {
+				log.Printf("native: 解包 %s 失败: %v", entry.Name(), err)
+				continue
+			}
+			log.Printf("native: 已解包 %s", entry.Name())
+		}
+		_ = os.Setenv(nativeEnvName(entry.Name()), target)
+	}
+}
+
+// nativeEnvName 对应 mygo/ffi.EnvVar:MYGO_NATIVE_<NAME>,NAME 取 dll 文件名去掉
+// 扩展名、非字母数字转 _ 并大写(Sqlitecore.dll → MYGO_NATIVE_SQLITECORE)。
+// 库名即 ffi.New(name) 的 name,与模块 mygo-plugin.json 的 libraries[].name 一致。
+func nativeEnvName(file string) string {
+	name := strings.TrimSuffix(file, filepath.Ext(file))
+	mapped := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			return r
+		}
+		return '_'
+	}, name)
+	return "MYGO_NATIVE_" + strings.ToUpper(mapped)
 }

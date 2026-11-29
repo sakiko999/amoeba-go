@@ -55,6 +55,59 @@ func TestFeedOpsChannels(t *testing.T) {
 	}
 }
 
+func TestMakeChannelFirstPageCarriesCursor(t *testing.T) {
+	ch := MakeChannel(ChannelSpec{
+		Key: "paged", Name: "分页", Kind: KindLive,
+		Pageable: &PageableSpec{First: 2, Step: 1},
+		FetchPage: func(ctx context.Context, _ SourceInfo, page int) (PageItems, error) {
+			items := []Item{{ID: "a", SourceID: "paged", Kind: KindLive, Title: "A", FetchedAt: 1}}
+			if page > 1 {
+				items = nil
+			}
+			return PageItems{Items: items}, nil
+		},
+	})
+	ops := FeedOps(FeedSpec{Channels: []DataChannel{ch}})
+	raw, err := callOps(t, ops, "fetch", `{"channel":"paged"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := raw.(FetchResult)
+	if first.Cursor == nil || *first.Cursor != "2" || first.HasMore == nil || !*first.HasMore {
+		t.Fatalf("首屏 cursor/hasMore = %v/%v", first.Cursor, first.HasMore)
+	}
+	raw, err = callOps(t, ops, "fetch", `{"channel":"paged","cursor":"2"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty := raw.(FetchPage); empty.Cursor != nil {
+		t.Errorf("空页不应继续给 cursor: %v", empty.Cursor)
+	}
+}
+
+func TestFetchPageJSONAlwaysHasItemsArray(t *testing.T) {
+	values := []struct {
+		name  string
+		value any
+	}{
+		{"FetchResult", FetchResult{}},
+		{"FetchPage", FetchPage{}},
+	}
+	for _, tc := range values {
+		raw, err := json.Marshal(tc.value)
+		if err != nil {
+			t.Fatalf("%s marshal: %v", tc.name, err)
+		}
+		var decoded map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			t.Fatalf("%s unmarshal: %v", tc.name, err)
+		}
+		if string(decoded["items"]) != "[]" {
+			t.Errorf("%s items = %s, want []", tc.name, decoded["items"])
+		}
+	}
+}
+
 func TestFeedOpsFetchFlow(t *testing.T) {
 	ops := GuardOps("test", FeedOps(FeedSpec{Channels: []DataChannel{&fakeChannel{key: "fake"}}}))
 

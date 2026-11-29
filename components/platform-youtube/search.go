@@ -1,11 +1,11 @@
-// InnerTube search:搜频道(params=EgIQAg==)与搜正在直播(params=EgJAAQ==)。
+// InnerTube search:搜频道(params=EgIQAg==)与一次直播搜索(params=EgJAAQ==)补充
+// 频道的在播状态。
 // 与 player 同一套 WEB client context;结果取 sectionListRenderer 两层 contents。
 
 package youtube
 
 import (
 	"context"
-	"strconv"
 
 	"mygo-host/platform"
 )
@@ -42,6 +42,11 @@ func searchYouTubeChannels(ctx context.Context, sc *platform.ServiceContext, key
 	if err != nil {
 		return nil, err
 	}
+	// 直播补充失败不影响频道搜索;两路各一次请求(不会按频道放大)。
+	liveByChannel, liveErr := searchYouTubeChannelLives(ctx, sc, keyword)
+	if liveErr != nil {
+		sc.Log("youtube: 直播状态补充失败: %v", liveErr)
+	}
 	out := []youtubeChannelHit{}
 	for _, section := range searchSections(root) {
 		for _, item := range section.path("itemSectionRenderer", "contents").items() {
@@ -65,59 +70,66 @@ func searchYouTubeChannels(ctx context.Context, sc *platform.ServiceContext, key
 				Thumb:          ytThumb(renderer.get("thumbnail")),
 				SubsText:       subsText,
 				VideoCountText: videoCountText,
+				Live:           liveByChannel[channelID],
 			})
 		}
 	}
 	return out, nil
 }
 
-// searchYouTubeLive 搜正在直播的视频(videoId 是 youtube:live 的订阅参数)。
-func searchYouTubeLive(ctx context.Context, sc *platform.ServiceContext, keyword string) ([]youtubeLiveHit, error) {
+// searchYouTubeChannelLives 直播搜索(视频)按 owner 频道 ID 归并;同一频道只留
+// 首个在播场(搜索相关性序即上游排序)。
+func searchYouTubeChannelLives(ctx context.Context, sc *platform.ServiceContext, keyword string) (map[string]*youtubeChannelLive, error) {
 	root, err := youtubeSearch(ctx, sc, keyword, "EgJAAQ==")
 	if err != nil {
 		return nil, err
 	}
-	out := []youtubeLiveHit{}
+	return channelLivesFromSearch(root), nil
+}
+
+// channelLivesFromSearch 直播搜索结果 → 频道 ID → 在播场(纯函数)。
+func channelLivesFromSearch(root *jsonValue) map[string]*youtubeChannelLive {
+	out := map[string]*youtubeChannelLive{}
 	for _, section := range searchSections(root) {
 		for _, item := range section.path("itemSectionRenderer", "contents").items() {
 			renderer := item.get("videoRenderer")
-			if renderer == nil {
+			if renderer == nil || !videoIsLive(renderer) {
 				continue
 			}
 			videoID := renderer.get("videoId").asJSString()
-			if videoID == "" {
+			channelID := ownerChannelID(renderer)
+			if videoID == "" || channelID == "" || out[channelID] != nil {
 				continue
 			}
-			title := videoID
-			if text, ok := ytText(renderer.get("title")); ok {
-				title = text
+			out[channelID] = &youtubeChannelLive{
+				VideoID: videoID,
+				Thumb:   ytThumb(renderer.get("thumbnail")),
 			}
-			channelTitle, ok := ytText(renderer.get("ownerText"))
-			if !ok {
-				channelTitle, _ = ytText(renderer.get("longBylineText"))
-			}
-			viewersText, _ := ytText(renderer.get("viewCountText"))
-			out = append(out, youtubeLiveHit{
-				VideoID:      videoID,
-				Title:        title,
-				ChannelTitle: channelTitle,
-				Thumb:        ytThumb(renderer.get("thumbnail")),
-				Viewers:      searchViewers(viewersText),
-			})
 		}
 	}
-	return out, nil
+	return out
 }
 
-// searchViewers 直播搜索的 "1,234 watching" → 1234("Waiting" 等非数字为 nil)。
-func searchViewers(text string) *int {
-	digits := digitsOnly(text)
-	if digits == "" {
-		return nil
+// ownerChannelID 视频 owner 频道 ID(旧版 ownerText / 新版 longBylineText)。
+func ownerChannelID(renderer *jsonValue) string {
+	for _, key := range []string{"ownerText", "longBylineText"} {
+		runs := renderer.path(key, "runs").items()
+		if len(runs) == 0 {
+			continue
+		}
+		if id := runs[0].path("navigationEndpoint", "browseEndpoint", "browseId").asJSString(); id != "" {
+			return id
+		}
 	}
-	value, err := strconv.Atoi(digits)
-	if err != nil || value <= 0 {
-		return nil
+	return ""
+}
+
+// videoIsLive 直播搜索结果的在播判据:badges 里有 LIVE 图标。
+func videoIsLive(renderer *jsonValue) bool {
+	for _, badge := range renderer.get("badges").items() {
+		if iconType, ok := badge.path("metadataBadgeRenderer", "iconType").asText(); ok && iconType == "LIVE" {
+			return true
+		}
 	}
-	return &value
+	return false
 }

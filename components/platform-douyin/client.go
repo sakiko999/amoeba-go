@@ -29,6 +29,8 @@ const (
 var (
 	liveBase    = liveOrigin
 	userInfoAPI = "https://www.iesdouyin.com/web/api/v2/user/info/"
+	// profileAPI 网页版资料接口:按 sec_uid 查,带 live_status(旧接口没有该字段)。
+	profileAPI = "https://www.douyin.com/aweme/v1/web/user/profile/other/"
 )
 
 // signDouyinURL 追加随机 msToken 并经 ABOGUS_JS 计算 a_bogus(TS signDouyinUrl)。

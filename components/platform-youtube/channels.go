@@ -85,7 +85,7 @@ func channelHitsToItems(sourceID string, hits []youtubeChannelHit, now int64) []
 	items := make([]platform.Item, 0, len(hits))
 	for _, hit := range hits {
 		summary := joinNonEmpty([]string{hit.SubsText, hit.VideoCountText}, " · ")
-		items = append(items, platform.Item{
+		item := platform.Item{
 			ID:        "ch-" + hit.ChannelID,
 			SourceID:  sourceID,
 			Kind:      platform.KindVideo,
@@ -94,7 +94,14 @@ func channelHitsToItems(sourceID string, hits []youtubeChannelHit, now int64) []
 			Thumbnail: platform.StrOmit(hit.Thumb),
 			Summary:   platform.StrOmit(summary),
 			FetchedAt: now,
-		})
+		}
+		if live := hit.Live; live != nil && live.VideoID != "" {
+			status := platform.LiveStatusLive
+			item.Platform = "youtube"
+			item.RoomID = platform.Str(live.VideoID)
+			item.LiveStatus = &status
+		}
+		items = append(items, item)
 	}
 	return items
 }

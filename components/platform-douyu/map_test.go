@@ -132,24 +132,6 @@ func TestMapAnchorItems(t *testing.T) {
 	}
 }
 
-func TestMapSearchRoomItems(t *testing.T) {
-	list := []map[string]any{
-		{"rid": float64(21), "roomName": "房", "isLive": float64(1), "roomType": float64(0), "hot": "2.5万"},
-		{"rid": float64(22), "roomName": "录播", "isLive": float64(0), "roomType": float64(0)},
-		{"roomName": "无 id"},
-	}
-	items := mapSearchRoomItems(list, testNow)
-	if len(items) != 2 {
-		t.Fatalf("items = %d, want 2", len(items))
-	}
-	if items[0].Online == nil || *items[0].Online != 25000 {
-		t.Errorf("online = %v", items[0].Online)
-	}
-	if *items[1].LiveStatus != platform.LiveStatusOffline || items[1].Online != nil {
-		t.Errorf("items[1] = %+v", items[1])
-	}
-}
-
 func TestCategoryItems(t *testing.T) {
 	tree := []douyuCategory{
 		{ID: "1", Name: "网游", Children: []douyuChild{{ID: "1", Name: "英雄联盟"}, {ID: "2", Name: "DOTA2"}}},

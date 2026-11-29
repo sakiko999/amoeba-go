@@ -58,7 +58,7 @@ func newPlayback(sc *platform.ServiceContext) *platform.Playback {
 			if opts.Kind == "vod" {
 				return vodDanmakuStream(sc, id)
 			}
-			return danmakuStream(sc, id)
+			return platform.SharedDanmaku("douyu", id, "live", danmakuStream(sc, id))
 		},
 	}
 }

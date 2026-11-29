@@ -265,6 +265,7 @@ func TestVideosFetchResultNormalized(t *testing.T) {
 	svc, comp := newSvc(t, opener)
 	if err := comp.Activate(&fakeGateway{result: platform.FetchResult{
 		Items: []platform.Item{liveItem("douyu")}, Total: platform.Int(7),
+		Cursor: platform.Str("next"), HasMore: platform.Bool(true),
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +273,8 @@ func TestVideosFetchResultNormalized(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Items) != 1 || res.Total == nil || *res.Total != 7 {
+	if len(res.Items) != 1 || res.Total == nil || *res.Total != 7 ||
+		res.Cursor == nil || *res.Cursor != "next" || res.HasMore == nil || !*res.HasMore {
 		t.Errorf("result = %+v", res)
 	}
 }

@@ -193,14 +193,8 @@ func (r *searchResponse) bucket(key string) []searchRow {
 
 // searchRow 房间桶与主播桶共用字段集。
 type searchRow struct {
-	RoomID           *flexStr  `json:"room_id"`
-	UID              *flexStr  `json:"uid"`
-	YYID             *flexStr  `json:"yyid"`
-	GameIntroduction *flexStr  `json:"game_introduction"`
-	GameRoomName     *flexStr  `json:"game_roomName"`
-	GameScreenshot   *flexStr  `json:"game_screenshot"`
-	GameNick         *flexStr  `json:"game_nick"`
-	GameAvatarURL    *flexStr  `json:"game_avatarUrl180"`
-	GameTotalCount   *flexNum  `json:"game_total_count"`
-	GameLiveOn       *flexBool `json:"gameLiveOn"`
+	RoomID        *flexStr  `json:"room_id"`
+	GameNick      *flexStr  `json:"game_nick"`
+	GameAvatarURL *flexStr  `json:"game_avatarUrl180"`
+	GameLiveOn    *flexBool `json:"gameLiveOn"`
 }

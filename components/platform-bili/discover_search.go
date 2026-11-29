@@ -1,4 +1,4 @@
-// bili 搜索端点：直播房间 / 主播（live_user）/ UP 主（bili_user）。
+// bili 搜索端点：主播（live_user）/ UP 主（bili_user）。
 // 搜索匿名可用，标题带 <em> 高亮需剥离；/search/type 统一走 searchType。
 
 package bili
@@ -11,64 +11,6 @@ import (
 
 	"mygo-host/platform"
 )
-
-// searchBiliRooms 搜索直播房间（匿名可用；pageSize 钳到 1..50）。
-func (c *client) searchBiliRooms(ctx context.Context, keyword string, page, pageSize int) ([]platform.Item, error) {
-	size := pageSize
-	if size < 1 {
-		size = 1
-	}
-	if size > 50 {
-		size = 50
-	}
-	params := encodePairs([][2]string{
-		{"search_type", "live"}, {"keyword", keyword},
-		{"page", strconv.Itoa(page)}, {"page_size", strconv.Itoa(size)},
-	})
-	var resp struct {
-		Data *struct {
-			Result *struct {
-				LiveRoom []map[string]any `json:"live_room"`
-			} `json:"result"`
-		} `json:"data"`
-	}
-	if err := c.searchType(ctx, params, &resp); err != nil {
-		return nil, err
-	}
-	t := c.now()
-	items := []platform.Item{}
-	if resp.Data == nil || resp.Data.Result == nil {
-		return items, nil
-	}
-	for _, item := range resp.Data.Result.LiveRoom {
-		roomID := platform.JSString(item["roomid"])
-		if roomID == "" {
-			continue
-		}
-		it := platform.Item{
-			ID:         "bilibili:" + roomID,
-			SourceID:   "bili:search",
-			Kind:       platform.KindLive,
-			Title:      stripEm(platform.JSString(item["title"])),
-			URL:        platform.Str(liveBase + "/" + roomID),
-			FetchedAt:  t,
-			Platform:   "bilibili",
-			RoomID:     platform.Str(roomID),
-			LiveStatus: liveStatusPtr(jnum(item["live_status"]) == 1),
-			Online:     platform.Int(jint(item["online"])),
-		}
-		if thumb := coverURL(item["cover"]); thumb != nil {
-			it.Thumbnail = thumb
-		} else if thumb := coverURL(item["user_cover"]); thumb != nil {
-			it.Thumbnail = thumb
-		}
-		if uname := platform.JSString(item["uname"]); uname != "" {
-			it.Author = &platform.Author{Name: stripEm(uname)}
-		}
-		items = append(items, it)
-	}
-	return items, nil
-}
 
 // searchBiliAnchors 搜索主播（search_type=live_user；该接口无 page_size）。
 func (c *client) searchBiliAnchors(ctx context.Context, keyword string, page int) ([]platform.Item, error) {

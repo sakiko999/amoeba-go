@@ -77,6 +77,12 @@ func (s *Service) PopupTabMenu(ctx context.Context, instanceID string) error {
 	return nil
 }
 
+// PopupDebugMenu 对应 chrome 的调试按钮：选择当前页面或 Tab 条的 webview。
+func (s *Service) PopupDebugMenu(ctx context.Context) error {
+	s.mgr.PopupDebugMenu()
+	return nil
+}
+
 func (s *Service) State(ctx context.Context) (ThemeInfo, error) { return s.mgr.ThemeInfo(), nil }
 
 func (s *Service) ToggleTheme(ctx context.Context) error {

@@ -30,7 +30,8 @@ func (s *Service) Keys(context.Context) ([]KeyStatus, error) {
 	sort.Slice(specs, func(i, j int) bool { return specs[i].Name < specs[j].Name })
 	out := make([]KeyStatus, 0, len(specs))
 	for _, spec := range specs {
-		v, ok := s.creds.Lookup(spec.Name)
+		// 展示已配置状态不受 -anon 影响(匿名只作用于平台请求)。
+		v, ok := s.creds.StoredLookup(spec.Name)
 		st := KeyStatus{Name: spec.Name, Label: spec.Label, Set: ok && v != ""}
 		if st.Set {
 			st.Masked = maskKey(v)

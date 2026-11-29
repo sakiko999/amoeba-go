@@ -27,6 +27,12 @@ func TestParseDanmakuArgs(t *testing.T) {
 	if _, err := parseDanmakuArgs(`{}`, "3"); err == nil || !strings.Contains(err.Error(), "无 lYyid") {
 		t.Errorf("缺 lYyid 应报错: %v", err)
 	}
+
+	html = `<script>{"lYyid":0,"lChannelId":0};{"lYyid":45678,"lChannelId":678,"lSubChannelId":90};</script>`
+	args, err = parseDanmakuArgs(html, "4")
+	if err != nil || args.ayyuid != 45678 || args.topSid != 678 || args.subSid != 90 {
+		t.Errorf("应跳过前导 0 取首个非零值: %+v, err = %v", args, err)
+	}
 }
 
 func TestEncodeJoinBytes(t *testing.T) {

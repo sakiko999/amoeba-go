@@ -6,6 +6,7 @@ package douyu
 import (
 	"encoding/binary"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -38,6 +39,18 @@ func TestDouyuFrameEncoding(t *testing.T) {
 	}
 	if frame[10] != 0 || frame[11] != 0 || frame[len(frame)-1] != 0 {
 		t.Errorf("frame padding = %v", frame)
+	}
+}
+
+func TestDouyuLoginFrames(t *testing.T) {
+	frames := douyuLoginFrames("6979222")
+	if len(frames) != 2 {
+		t.Fatalf("frames = %d", len(frames))
+	}
+	login := string(frames[0][12:])
+	join := string(frames[1][12:])
+	if !strings.Contains(login, "roomid@=6979222/") || !strings.Contains(join, "rid@=6979222/") {
+		t.Fatalf("login=%q join=%q", login, join)
 	}
 }
 

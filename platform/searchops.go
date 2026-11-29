@@ -1,6 +1,6 @@
-// 搜索协议(searchOps):聚合搜索页的消费契约,scope ∈ {live(搜直播间),
-// entity(搜实体:主播/频道/播客)}。平台按能力声明 scope;返回复用 FetchPage
-// (当前只填 items,分页字段留给「加载更多」)。
+// 搜索协议(searchOps):聚合搜索页的消费契约,scope 目前仅 entity(搜实体:
+// 主播/频道/播客),直播状态是实体条目的补充字段。平台按能力声明 scope;
+// 返回复用 FetchPage(当前只填 items,分页字段留给「加载更多」)。
 // 平台统一搜索 op 契约：scope 校验、参数默认值与结果分页包装。
 
 package platform
@@ -16,7 +16,6 @@ import (
 type SearchScope string
 
 const (
-	SearchLive   SearchScope = "live"
 	SearchEntity SearchScope = "entity"
 )
 
@@ -42,7 +41,7 @@ type SearchSpec struct {
 func SearchOps(spec SearchSpec) Ops {
 	return Ops{
 		"search": {
-			Description: "按关键词搜索(scope: live=搜直播间, entity=搜实体)",
+			Description: "按关键词搜索实体(scope: entity,实体条目含直播状态)",
 			Invoke: func(ctx context.Context, params json.RawMessage) (any, error) {
 				var p SearchParams
 				if err := DecodeParams(params, &p); err != nil {
@@ -91,7 +90,7 @@ func joinScopes(scopes []SearchScope) string {
 	return strings.Join(parts, ", ")
 }
 
-// SearchTags scope → 网关发现 tag(search.live / search.entity),
+// SearchTags scope → 网关发现 tag(search.entity),
 // 与 platform.data 一起进 Spec.Tags。
 func SearchTags(scopes ...SearchScope) []string {
 	tags := make([]string, 0, len(scopes))

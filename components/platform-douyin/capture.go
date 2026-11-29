@@ -23,6 +23,9 @@ const (
 	closeTimeout   = 5 * time.Second
 	// noResultsMessage 捕获窗口内无可用响应(TS NO_RESULTS 原文)。
 	noResultsMessage = "抖音搜索没有触发结果请求:可能是页面被风控、关键词无结果,或搜索页结构已变(请在浏览器里确认能正常搜索)"
+	// verifyCheckMessage 接口明确返回 search_nil_type=verify_check:请求发出去了,
+	// 但抖音要求人机验证。登录态不能绕过,换关键词/频率都无用。
+	verifyCheckMessage = "抖音搜索被人机验证拦截(接口返回 verify_check):登录态无法绕过,请减少搜索频率后重试,或改用抖音号/主页链接直查"
 )
 
 // searchByKeyword 登录门禁 → 导航搜索页捕获 → 解析用户列表。
@@ -54,6 +57,9 @@ func searchByKeyword(ctx context.Context, sc *platform.ServiceContext, keyword s
 	}
 	hits := parseCapturedUsers(captured)
 	if len(hits) == 0 {
+		if hasVerifyCheck(captured) {
+			return nil, errors.New(verifyCheckMessage)
+		}
 		return nil, errors.New(noResultsMessage)
 	}
 	items := make([]platform.Item, 0, len(hits))
@@ -61,6 +67,26 @@ func searchByKeyword(ctx context.Context, sc *platform.ServiceContext, keyword s
 		items = append(items, userItem(hit, sc.NowMs()))
 	}
 	return items, nil
+}
+
+// hasVerifyCheck 从捕获的搜索响应里识别 verify_check(搜索接口的 nil 原因)。
+func hasVerifyCheck(responses []platform.CapturedResponse) bool {
+	for _, res := range responses {
+		var payload struct {
+			SearchNilInfo struct {
+				SearchNilType string `json:"search_nil_type"`
+				SearchNilItem string `json:"search_nil_item"`
+			} `json:"search_nil_info"`
+		}
+		if json.Unmarshal([]byte(res.Body), &payload) != nil {
+			continue
+		}
+		if payload.SearchNilInfo.SearchNilType == "verify_check" ||
+			payload.SearchNilInfo.SearchNilItem == "verify_check" {
+			return true
+		}
+	}
+	return false
 }
 
 // searchPageURL 搜索页 URL(关键词按 encodeURIComponent 编码,type=user)。
@@ -147,7 +173,21 @@ func userHitFrom(entry map[string]any) (userHit, bool) {
 	if n, ok := platform.JSNumber(u["follower_count"]); ok && n != 0 {
 		hit.followers, hit.hasFollowers = n, true
 	}
+	// 搜索结果部分形态自带直播字段;有就带上,没有不额外发请求。
+	if status := liveStatusOf(u["live_status"]); status != nil {
+		hit.live = &liveInfo{status: status, webRID: webRIDFromSearchUser(u)}
+	}
 	return hit, true
+}
+
+// webRIDFromSearchUser 搜索结果里的可订阅短号(unique_id 优先,short_id 兜底)。
+func webRIDFromSearchUser(u map[string]any) string {
+	for _, key := range []string{"unique_id", "short_id"} {
+		if value := strings.TrimSpace(platform.JSString(u[key])); value != "" && value != "0" {
+			return value
+		}
+	}
+	return ""
 }
 
 // pickAvatar thumb 优先(空串仍算命中,不回落 medium),两者都空则无头像。

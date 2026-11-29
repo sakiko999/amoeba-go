@@ -127,6 +127,22 @@ func TestDynamicFetchMoreOffsetCursor(t *testing.T) {
 	}
 }
 
+func TestDynamicFirstPageCarriesOffsetCursor(t *testing.T) {
+	fs := &fakeServer{}
+	fs.respond = func(req *http.Request) (*http.Response, error) {
+		return jsonResponse(http.StatusOK, dynPageJSON), nil
+	}
+	c := newClient(newTestContext(t, fs, testNow))
+	ch := channelByKey(t, channels(c), "bili:dynamic")
+	result, err := ch.GetSource(platform.SourceInfo{"uid": "42"}).Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Cursor == nil || *result.Cursor != "OFF1" || result.HasMore == nil || !*result.HasMore {
+		t.Errorf("首屏 cursor/hasMore = %v/%v", result.Cursor, result.HasMore)
+	}
+}
+
 func TestDynamicMissingOffsetStops(t *testing.T) {
 	fs := &fakeServer{}
 	fs.respond = func(req *http.Request) (*http.Response, error) {

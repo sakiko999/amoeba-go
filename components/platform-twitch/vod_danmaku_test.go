@@ -124,15 +124,16 @@ func TestVODDanmakuRepeatCursorStops(t *testing.T) {
 	}
 }
 
-// id-only danmaku 不填 kind → 默认 live(未实现,静默无数据);显式 vod 走评论分页。
+// id-only danmaku 不填 kind → 默认 live;显式 vod 走评论分页。
 func TestDanmakuOpKindDispatch(t *testing.T) {
 	spec := New(startVODServer(t))
 	live, err := spec.Ops["danmaku"].Invoke(context.Background(), json.RawMessage(`{"id":"shroud"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := collectDanmaku(t, live.(platform.DanmakuOpResult).Subscribe, 1); len(got) != 0 {
-		t.Errorf("live no-op 应无条目, got %d", len(got))
+	liveOp := live.(platform.DanmakuOpResult)
+	if liveOp.ID != "shroud" || liveOp.Kind != "" || liveOp.Subscribe == nil {
+		t.Errorf("live op = %+v", liveOp)
 	}
 	vod, err := spec.Ops["danmaku"].Invoke(context.Background(), json.RawMessage(`{"id":"`+vodGoodID+`","kind":"vod"}`))
 	if err != nil {

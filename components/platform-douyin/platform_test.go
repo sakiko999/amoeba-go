@@ -6,6 +6,7 @@ package douyin
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -49,7 +50,7 @@ func TestPlaybackDeclaration(t *testing.T) {
 	if pb.Platform != "douyin" || len(pb.Routes) != 1 {
 		t.Errorf("playback = %+v", pb)
 	}
-	if pb.ResolveLivePlay == nil || pb.ResolveVideoPlay != nil || pb.GetDanmaku != nil {
+	if pb.ResolveLivePlay == nil || pb.ResolveVideoPlay != nil || pb.GetDanmaku == nil {
 		t.Errorf("能力面不完整: %+v", pb)
 	}
 }
@@ -65,15 +66,12 @@ func TestSpecAssembly(t *testing.T) {
 		}
 	}
 	if containsString(spec.Tags, "search.live") {
-		t.Errorf("本阶段不声明 search.live: %v", spec.Tags)
+		t.Errorf("不应再声明 search.live: %v", spec.Tags)
 	}
-	for _, name := range []string{"channels", "fetch", "play", "search"} {
+	for _, name := range []string{"channels", "fetch", "play", "danmaku", "search"} {
 		if _, ok := spec.Ops[name]; !ok {
 			t.Errorf("缺少 op %q", name)
 		}
-	}
-	if _, ok := spec.Ops["danmaku"]; ok {
-		t.Error("本阶段不注册 danmaku")
 	}
 }
 
@@ -87,12 +85,15 @@ func containsString(list []string, want string) bool {
 }
 
 func TestSearchOpsValidation(t *testing.T) {
+	withLiveServer(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("scope 校验不应发请求: %s", r.URL.Path)
+	})
 	ops := searchOps(testContext())
 	_, err := ops["search"].Invoke(context.Background(), json.RawMessage(`{"keyword":"  ","scope":"entity"}`))
 	if err == nil || !strings.Contains(err.Error(), "需要 keyword") {
 		t.Errorf("空关键词 err = %v", err)
 	}
-	_, err = ops["search"].Invoke(context.Background(), json.RawMessage(`{"keyword":"x","scope":"live"}`))
+	_, err = ops["search"].Invoke(context.Background(), json.RawMessage(`{"keyword":"x","scope":"video"}`))
 	if err == nil || !strings.Contains(err.Error(), "不支持 scope") {
 		t.Errorf("scope 校验 err = %v", err)
 	}

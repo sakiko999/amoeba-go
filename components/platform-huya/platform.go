@@ -17,7 +17,7 @@ func New(sc *platform.ServiceContext) platform.Spec {
 	return platform.Spec{
 		Namespace: "huya",
 		Label:     label,
-		Tags:      append([]string{tag}, platform.SearchTags(platform.SearchLive, platform.SearchEntity)...),
+		Tags:      append([]string{tag}, platform.SearchTags(platform.SearchEntity)...),
 		Ops: platform.MergeOps(
 			platform.FeedOps(platform.FeedSpec{Channels: channels(sc), Playback: playback(sc)}),
 			searchOps(sc),

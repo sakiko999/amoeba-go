@@ -86,6 +86,24 @@ func TestStatus(t *testing.T) {
 	}
 }
 
+// -anon 只影响平台请求;登录态页仍应显示镜像里的已登录状态。
+func TestStatusIgnoresAnonymous(t *testing.T) {
+	svc, creds := newTestService(t, &logintest.Browser{})
+	if err := creds.Set("douyin", "sessionid=s1"); err != nil {
+		t.Fatal(err)
+	}
+	creds.SetAnonymous(true)
+	res, err := svc.Status(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range res.Platforms {
+		if p.ID == "douyin" && (!p.LoggedIn || !p.Stored) {
+			t.Errorf("匿名模式下 douyin 状态 = %+v, want 已登录", p)
+		}
+	}
+}
+
 func TestLogoutClearsDomainAndMirror(t *testing.T) {
 	b := &logintest.Browser{}
 	svc, creds := newTestService(t, b)

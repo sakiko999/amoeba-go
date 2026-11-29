@@ -18,6 +18,20 @@ type userProfile struct {
 	AvatarThumb *urlList `json:"avatar_thumb"`
 }
 
+// profileOtherResponse 网页版资料接口(profile/other)响应:直播状态在这里,
+// 旧版 iesdouyin 资料接口不返回。
+type profileOtherResponse struct {
+	StatusCode any              `json:"status_code"`
+	StatusMsg  any              `json:"status_msg"`
+	User       *profileOtherUser `json:"user"`
+}
+
+type profileOtherUser struct {
+	LiveStatus any `json:"live_status"`
+	UniqueID   any `json:"unique_id"`
+	ShortID    any `json:"short_id"`
+}
+
 // urlList 通用 url_list 容器。
 type urlList struct {
 	URLList []any `json:"url_list"`
@@ -34,12 +48,21 @@ type enterResponse struct {
 type enterData struct {
 	Data []enterRoom `json:"data"`
 	Room *enterRoom  `json:"room"`
+	// User 进房响应里的观众/主播用户对象;弹幕签名要主播 id_str(user.id_str)。
+	User *enterUser `json:"user"`
 }
 
 type enterRoom struct {
-	IDStr     any             `json:"id_str"`
-	ID        any             `json:"id"`
-	StreamURL json.RawMessage `json:"stream_url"`
+	IDStr           any             `json:"id_str"`
+	ID              any             `json:"id"`
+	OwnerUserIDStr  any             `json:"owner_user_id_str"`
+	Owner           *enterUser      `json:"owner"`
+	StreamURL       json.RawMessage `json:"stream_url"`
+}
+
+// enterUser 进房响应里的用户对象(主播 id_str 供弹幕签名)。
+type enterUser struct {
+	IDStr any `json:"id_str"`
 }
 
 // reflowResponse reflow/info 响应:流在 data.room.stream_url 或 data.stream_url。

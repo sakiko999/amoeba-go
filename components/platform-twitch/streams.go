@@ -45,7 +45,12 @@ func (s *cursorSource) Fetch(ctx context.Context) (platform.FetchResult, error) 
 		s.logFetchError(err)
 		return platform.FetchResult{}, err
 	}
-	return platform.FetchResult{Items: page.pageItems(), Total: page.pageTotal()}, nil
+	result := platform.FetchResult{Items: page.pageItems(), Total: page.pageTotal()}
+	if page.pageHasMore() && page.pageEndCursor() != nil {
+		result.Cursor = page.pageEndCursor()
+		result.HasMore = platform.Bool(true)
+	}
+	return result, nil
 }
 
 func (s *cursorSource) FetchMore(ctx context.Context, cursor string, _ int) (platform.FetchPage, error) {
@@ -57,6 +62,7 @@ func (s *cursorSource) FetchMore(ctx context.Context, cursor string, _ int) (pla
 	result := platform.FetchPage{Items: page.pageItems(), Total: page.pageTotal()}
 	if page.pageHasMore() && page.pageEndCursor() != nil {
 		result.Cursor = page.pageEndCursor()
+		result.HasMore = platform.Bool(true)
 	}
 	return result, nil
 }

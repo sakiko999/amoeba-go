@@ -17,8 +17,12 @@ components/            内置组件（目录名按类型前缀，manifest 里的
   service-player/      播放服务组件（解析平台流，统一交给 player-h5 页面）
   service-search/      聚合搜索服务（多平台 fan-out + 流式 Channel + 结果缓存）
   service-profile/     个人主页服务组件（tab 打开 + 视频/回看列表渠道路由）
+  service-live/        直播发现服务（热门/分区渠道路由与分区 tab 复用）
   page-credentials/    登录态与密钥页
+  page-home/           首页（分栏目入口）
   page-search/         聚合搜索页（页面组件，vite 产物 out/page）
+  page-{bili,douyu,huya,twitch,youtube}-{hot,category}/
+                       支持热门/分区的平台直播页（业务组件在 web/ui/src/live）
   page-player-h5/      H5 播放器页（hls.js/dash.js/flv.js，全部播放路径）
   page-profile/        个人主页页（资料卡 + 直播间 + 视频/回看列表）
 platform/              运行时共享层（HTTP/缓存/凭证/WS 弹幕/MPD/搜索契约）
@@ -40,18 +44,42 @@ old/                   Electron 时代全部遗留（归档，不参与构建）
 
 ```sh
 bun install
-bun run dev        # chrome + 页面组件构建后 go run .
-bun run build      # 同上，go build 产物在 tmp/mygo-host/
+bun run dev        # chrome + 页面组件构建后 go run .（dev：独立数据目录 + 复用正式版登录态）
+bun run build      # 同上，GUI 子系统单文件产物在 tmp/mygo-host/（含内嵌 native 库）
 bun run typecheck  # tsc --noEmit（TS 侧）
 bun run lint       # biome
 go test ./...      # Go 侧
 ```
 
+dev 与正式版的数据目录：
+
+- 正式版（安装/便携）：`%APPDATA%\amoeba-go`（`credentials.json`、`provider-cache`、
+  `host-state.json`）、`%LOCALAPPDATA%\amoeba-go`（载具 profile、内嵌资源解包）。
+- dev（`bun run dev` / dlv）：`%APPDATA%\amoeba-go-dev`、`%LOCALAPPDATA%\amoeba-go-dev`，
+  但**载具 profile 与 `credentials.json` 都共用正式版**（后者仍是
+  `%APPDATA%\amoeba-go\credentials.json`）——正式版扫码登录后，dev 实例不用重新登录，
+  登录态页也直接显示已登录。`-profile <dir>` 可指定别的载具根；`-anon`
+  强制匿名（dev 默认开启，避免平台请求高频带登录凭证触发风控；只影响请求，
+  不影响登录态展示）。
+  ⚠️ WebView2 user data folder 不能并发：同一平台的载具不要在正式版与 dev 里同时跑。
+
 Windows（WebView2）是当前唯一已验收平台；macOS/Linux 尚未做运行时适配。
+
+## 搜索与直播
+
+聚合搜索只有 `entity` 一种 scope：命中主播/频道/UP 主，直播状态是实体条目的补充字段
+（`liveStatus` / `roomId` / `online`），不提供独立的「搜直播间」。
+
+- `bili` / `douyu` / `huya` / `twitch`：搜索结果自带直播状态。
+- `youtube`：频道搜索后追加一次直播搜索，按频道 ID 关联在播场；失败只丢直播补充信息。
+- `douyin`：抖音号/主页链接直查时用网页版资料接口补 `live_status`；关键词被动搜索
+  只读取页面响应里已有的字段，不逐条补请求（避免一次搜索放大成 20 次签名请求）。
 
 ## 发布
 
-推送 `v*` tag 触发 GitHub Actions，构建并发布 Windows 单文件与安装程序：
+推送 `v*` tag 触发 GitHub Actions，构建并发布 Windows 单文件与安装程序。构建用
+`go build -H=windowsgui`（GUI 子系统，不带 console 窗口）+ `production=1`，并把
+sqlite 插件的 `Sqlitecore.dll` 内嵌进 exe、启动时解包到缓存（单文件发布）：
 
 ```sh
 git tag v0.1

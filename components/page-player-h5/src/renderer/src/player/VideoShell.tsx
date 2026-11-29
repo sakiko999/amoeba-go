@@ -1,9 +1,8 @@
 /**
  * VideoShell —— 播放器外壳:视频画面 + 控件层。
  *
- * 布局:外层 relative 容器 + `<video>` 填满;控件层 absolute 铺底。纯黑底。
- * 舞台随视频真实比例自撑(黑边支持):元数据到达前 16:9,之后画面比例即舞台比例,
- * 空余处由页面黑底兜住;控件/弹幕层在舞台内,随画面收边,不横跨黑边。
+ * 布局:外层是铺满容器的黑底舞台;画面在其内部按视频真实比例居中,
+ * 控件/弹幕层覆盖整块舞台。纯黑底。
  * 交互/显隐逻辑收敛到三个 hook,本组件只做组合 + JSX:
  *   - useAutoHideControls  控件自动隐藏 + 缓冲 spinner
  *   - useContainerInteractions  键盘快捷键 + 点击聚焦 + 单击播放/双击全屏
@@ -164,10 +163,9 @@ export function VideoShell({
   const showBigPlay = !autoPlay && !state.started && state.paused && !state.ended && !state.waiting && atStart
   const showPausedOverlay = state.paused && !showBigPlay && !state.ended && state.started
 
-  // ⚠️ video 只填容器(比例由容器管):给 video 加 aspect-ratio 会与 h-full/w-full
-  // 冲突,加载中塌成窄黑条。故比例全靠容器撑。
-  const mediaClass = ["h-full", "w-full", "object-contain"].filter(Boolean).join(" ")
-  const isFullscreen = fullscreenState.isFullscreen
+  // 画面框按视频比例居中；控件和弹幕仍是舞台级 absolute 层。
+  // 用容器单位而不是视口单位：媒体框跟随播放器自身的黑底舞台尺寸缩放。
+  const mediaWidth = `min(100cqw, calc(100cqh * ${aspect.toFixed(4)} - 0.5px))`
 
   return (
     <PlayerContainerProvider value={portalContainer}>
@@ -190,30 +188,28 @@ export function VideoShell({
           e.preventDefault()
           fullscreenState.toggle()
         }}
+        style={{ containerType: "size" }}
         className={[
-          "group flex items-center justify-center overflow-hidden bg-black outline-none",
-          // 舞台自撑视频真实比例(默认 16:9,元数据后跟随,见 aspect):relative w-full
-          // + padding-top 撑开,宽度按 100vh×比例 封顶 —— 任何比例都收敛在视口内,
-          // 空余处由页面黑底兜住。全屏时 h-full w-full 撑满(画面 object-contain 出黑边)。
+          "group relative h-full w-full overflow-hidden bg-black outline-none",
           // ⚠️ **无圆角**:常见播放器都是满幅方角设计,播放器不该自带圆角(曾在
           // VideoShell / PlayerControls / MediaState 各写死一档、互相错位)。方角是
           // 产品决定,不是待补的样式。
-          isFullscreen ? "h-full w-full relative" : "relative w-full",
           className,
         ].join(" ")}
-        style={
-          isFullscreen
-            ? undefined
-            : { maxWidth: `calc(100vh * ${aspect.toFixed(4)})`, paddingTop: `${(100 / aspect).toFixed(4)}%` }
-        }
       >
-        {/* video absolute 填满容器:自撑时 padding-top 后内容区高为 0,必须 absolute。 */}
-        <video
-          ref={videoRef}
-          className={["absolute inset-0", mediaClass].filter(Boolean).join(" ")}
-          playsInline
-          preload="auto"
-        />
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <div
+            className="relative"
+            style={{ width: mediaWidth, aspectRatio: String(aspect) }}
+          >
+            <video
+              ref={videoRef}
+              className="absolute inset-0 h-full w-full"
+              playsInline
+              preload="auto"
+            />
+          </div>
+        </div>
 
         {/* 弹幕层:video 之上、控件之下。有 timeMs 的按 currentTime 窗口发射(点播),
           无 timeMs 的实时追加(live);点播暂停冻结,live 暂停照收。 */}

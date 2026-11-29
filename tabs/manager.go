@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	live "mygo-host/components/service-live"
 	"mygo-host/components/service-player"
 	"mygo-host/components/service-profile"
 	"mygo-host/registry"
@@ -64,6 +65,9 @@ var PlayerH5Play = mygo.NewEvent[player.H5Target]("player.h5.play")
 // ProfileOpen 在复用个人主页 tab 换目标时广播（页面按 instanceId 过滤）。
 var ProfileOpen = mygo.NewEvent[profile.ProfileTarget]("profile.open")
 
+// LiveOpen 在复用同平台分区列表 tab 换目标时广播（页面按 instanceId 过滤）。
+var LiveOpen = mygo.NewEvent[live.Target]("live.open")
+
 type entry struct {
 	instanceID string
 	kind       string
@@ -71,6 +75,7 @@ type entry struct {
 	view       *mygo.WebView
 	h5Target   *player.H5Target       // 非 nil = player-h5 页面 tab 的播放目标
 	profile    *profile.ProfileTarget // 非 nil = 个人主页 tab 的主页目标
+	live       *live.Target           // 非 nil = 分区直播列表 tab 的目标
 	loading    bool
 	err        string
 }
@@ -127,6 +132,13 @@ func (m *Manager) Start() error {
 	chrome, err := m.win.NewWebView(mygo.WebViewOptions{
 		URL:             "/",
 		BackgroundColor: m.theme.Background(),
+		// WebView2 的自动播放与后台节流参数由首个页面决定；chrome 最先创建，
+		// 在这里放开，后续 player-h5 tab 才能无手势起播并保持后台播放。
+		Page: mygo.PageOptions{
+			Autoplay:             mygo.AutoplayAllow,
+			BackgroundThrottling: mygo.ThrottlingOff,
+			DevTools:             mygo.DevToolsEnabled,
+		},
 	})
 	if err != nil {
 		return err
@@ -143,6 +155,11 @@ func (m *Manager) Start() error {
 	m.applyTheme()
 	m.win.Invalidate()
 	m.emitChanged()
+	if len(m.order) == 0 && m.comps.Get("home") != nil {
+		if err := m.Create("home"); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -169,6 +186,10 @@ func (m *Manager) create(kind, title string, h5 *player.H5Target) (*entry, error
 		Page: mygo.PageOptions{
 			Session:       mygo.NewSession("page-" + kind),
 			PreloadScript: pageBridgeScript(instanceID, kind, m.theme.Theme()),
+			// 播放页在新 tab 冷启动时没有用户手势；多直播同时播放依赖这一授权。
+			Autoplay:             autoplayPolicy(kind),
+			BackgroundThrottling: backgroundThrottlingPolicy(kind),
+			DevTools:             mygo.DevToolsEnabled,
 		},
 	})
 	if err != nil {
@@ -194,13 +215,52 @@ func (m *Manager) create(kind, title string, h5 *player.H5Target) (*entry, error
 	return e, nil
 }
 
-// OpenPlayerH5 打开(或复用)player-h5 页面 tab。首次目标随创建写入，页面挂载后
-// 经 Player.Target 主动来取；复用同一个 tab 时改目标并广播事件(页面按 instanceId
-// 过滤)——连续点播不堆一堆播放 tab，与原生播放器的复用语义一致。
+// openDevTools 打开页面或 chrome 的开发者工具：instanceID 为空表示 chrome，
+// 否则必须是已存在的页面 tab。
+func (m *Manager) openDevTools(instanceID string) {
+	var page *mygo.Page
+	if instanceID == "" {
+		if m.chrome != nil {
+			page = m.chrome.Page()
+		}
+	} else if e, ok := m.entries[instanceID]; ok {
+		page = e.view.Page()
+	}
+	if page != nil {
+		page.OpenDevTools()
+	}
+}
+
+// debugTarget 返回调试菜单“当前页面”对应的 tab；无可用 tab 时为空。
+func (m *Manager) debugTarget() string {
+	if _, ok := m.entries[m.active]; ok {
+		return m.active
+	}
+	return ""
+}
+
+// autoplayPolicy 只为播放页放开自动播放，其余页面保持宿主默认策略。
+func autoplayPolicy(kind string) mygo.Autoplay {
+	if kind == "player-h5" {
+		return mygo.AutoplayAllow
+	}
+	return mygo.AutoplayUserGesture
+}
+
+// backgroundThrottlingPolicy 只让播放页在后台继续跑；直播多开时后台 tab 也要持续拉流。
+func backgroundThrottlingPolicy(kind string) mygo.BackgroundThrottling {
+	if kind == "player-h5" {
+		return mygo.ThrottlingOff
+	}
+	return mygo.ThrottlingOn
+}
+
+// OpenPlayerH5 打开(或复用)player-h5 页面 tab。点播保留单 tab 复用；直播按
+// 房间各开一个 tab(同一房间仍复用)，这样多个直播间可以同时播放。
 func (m *Manager) OpenPlayerH5(title string, target player.H5Target) error {
 	for _, id := range m.order {
 		e := m.entries[id]
-		if e.kind != "player-h5" {
+		if e.kind != "player-h5" || !canReusePlayerTab(e.h5Target, target) {
 			continue
 		}
 		target.InstanceID = id
@@ -218,6 +278,18 @@ func (m *Manager) OpenPlayerH5(title string, target player.H5Target) error {
 	}
 	target.InstanceID = e.instanceID
 	return nil
+}
+
+// canReusePlayerTab 决定新播放目标能否落到已有播放 tab：空 tab 可复用；
+// 直播只复用同一直播间，点播只复用点播 tab，避免点视频时中断直播。
+func canReusePlayerTab(existing *player.H5Target, incoming player.H5Target) bool {
+	if existing == nil {
+		return true
+	}
+	if incoming.Kind == "live" {
+		return existing.Kind == "live" && existing.URL == incoming.URL
+	}
+	return existing.Kind != "live"
 }
 
 // Target 取 player-h5 tab 的播放目标（页面挂载时调用；从新建菜单直接打开的没有目标）。
@@ -264,6 +336,40 @@ func (m *Manager) ProfileTarget(instanceID string) (profile.ProfileTarget, bool)
 		return profile.ProfileTarget{}, false
 	}
 	return *e.profile, true
+}
+
+// OpenLive 打开（或复用）同平台分区直播列表 tab。
+func (m *Manager) OpenLive(title, kind string, target live.Target) error {
+	for _, id := range m.order {
+		e := m.entries[id]
+		if e.kind != kind {
+			continue
+		}
+		target.InstanceID = id
+		e.live = &target
+		if title != "" {
+			e.title = title
+		}
+		m.Activate(id)
+		LiveOpen.Emit(m.win, target)
+		return nil
+	}
+	e, err := m.create(kind, title, nil)
+	if err != nil {
+		return err
+	}
+	target.InstanceID = e.instanceID
+	e.live = &target
+	return nil
+}
+
+// LiveTarget 取分区直播列表 tab 的目标。
+func (m *Manager) LiveTarget(instanceID string) (live.Target, bool) {
+	e, ok := m.entries[instanceID]
+	if !ok || e.live == nil {
+		return live.Target{}, false
+	}
+	return *e.live, true
 }
 
 func (m *Manager) Activate(instanceID string) {

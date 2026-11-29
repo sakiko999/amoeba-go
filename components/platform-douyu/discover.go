@@ -1,4 +1,4 @@
-// douyu 发现层:分区树、按分区列房、房间/主播搜索(均匿名可用)。
+// douyu 发现层:分区树、按分区列房、主播搜索(均匿名可用)。
 // 对齐 TS lib/discover.ts;page 从 1 起,分页页码在 path/query 里。
 
 package douyu
@@ -115,20 +115,4 @@ func searchAnchors(ctx context.Context, sc *platform.ServiceContext, keyword str
 		return nil, err
 	}
 	return mapAnchorItems(res.Data.RelateUser, sc.NowMs()), nil
-}
-
-// searchRooms 搜索房间(当前无渠道消费,保留平台导出能力)。
-func searchRooms(ctx context.Context, sc *platform.ServiceContext, keyword string, page, pageSize int) ([]platform.Item, error) {
-	size := clampPageSize(pageSize)
-	url := fmt.Sprintf("%s/japi/search/api/searchShow?kw=%s&page=%d&pageSize=%d",
-		baseURL, encodeURIComponent(keyword), page, size)
-	raw, err := sc.HTTP.GetJSON(ctx, url, searchHeaders())
-	if err != nil {
-		return nil, err
-	}
-	var res searchShowResponse
-	if err := platform.UnmarshalJSON(raw, &res); err != nil {
-		return nil, err
-	}
-	return mapSearchRoomItems(res.Data.RelateShow, sc.NowMs()), nil
 }

@@ -4,13 +4,14 @@
  * （DASH/FLV/需要自定义请求头），媒体请求经宿主 fetch 插件发出。
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
-import { onPlay, type PlayTarget, target } from "./host";
+import { danmakuStream, onPlay, type PlayTarget, target } from "./host";
 import { PlayableMedia } from "./player/index.ts";
 
 export function App() {
   const [current, setCurrent] = useState<PlayTarget | null>(null);
+  const [showDanmaku, setShowDanmaku] = useState(true);
 
   useEffect(() => {
     let alive = true;
@@ -25,17 +26,21 @@ export function App() {
     };
   }, []);
 
+  // 弹幕流身份随 target 稳定(DanmakuLayer 按引用决定是否重订阅;换 target 才换流)。
+  const danmaku = useMemo(() => (current ? danmakuStream(current) : undefined), [current]);
+
   return (
     <div className="h-full w-full bg-black">
       {current ? (
-        /* 舞台自带视口内自封顶(MediaState 固定 16:9;VideoShell 按视频真实比例出黑边),
-           这里只负责居中 —— 黑边一律落在页面黑底上。 */
-        <div className="flex h-full w-full items-stretch justify-stretch">
+        /* 播放器自己铺满内容区并处理画面黑边，页面不再额外居中。 */
+        <div className="h-full min-h-0 w-full">
           <PlayableMedia
             key={current.url}
             streams={current.streams}
             live={current.kind === "live"}
-            showDanmaku={false}
+            danmaku={danmaku}
+            showDanmaku={showDanmaku}
+            onToggleDanmaku={() => setShowDanmaku((on) => !on)}
             onError={(err) => console.warn("player-h5: 播放失败", err)}
           />
         </div>

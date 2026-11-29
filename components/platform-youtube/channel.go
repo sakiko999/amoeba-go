@@ -53,42 +53,47 @@ type youtubeChannelSource struct {
 }
 
 func (s *youtubeChannelSource) Fetch(ctx context.Context) (platform.FetchResult, error) {
-	items, err := s.fetchItems(ctx)
+	items, cursor, err := s.fetchItems(ctx)
 	if err != nil {
 		return platform.FetchResult{}, err
 	}
-	return platform.FetchResult{Items: items}, nil
+	result := platform.FetchResult{Items: items}
+	if cursor != nil {
+		result.Cursor = cursor
+		result.HasMore = platform.Bool(true)
+	}
+	return result, nil
 }
 
-func (s *youtubeChannelSource) fetchItems(ctx context.Context) ([]platform.Item, error) {
+func (s *youtubeChannelSource) fetchItems(ctx context.Context) ([]platform.Item, *string, error) {
 	now := s.sc.NowMs()
 	if videoID := s.info["videoId"]; videoID != "" {
 		meta := getYoutubeLiveMeta(ctx, s.sc, videoID)
-		return []platform.Item{videoItem(videoID, now, meta)}, nil
+		return []platform.Item{videoItem(videoID, now, meta)}, nil, nil
 	}
 	channelID := s.info["channelId"]
 	if channelID == "" {
-		return nil, errChannelNeedsSource
+		return nil, nil, errChannelNeedsSource
 	}
 	page, err := fetchYoutubeChannelVideos(ctx, s.sc, channelID, "")
 	if err == nil && len(page.Videos) > 0 {
-		return channelVideosToItems(page.Videos, now), nil
+		return channelVideosToItems(page.Videos, now), page.Continuation, nil
 	}
 	xml, err := s.sc.HTTP.GetText(ctx,
 		"https://www.youtube.com/feeds/videos.xml?channel_id="+encodeURIComponent(channelID),
 		map[string]string{"user-agent": desktopChromeUA})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	feed, err := parseFeed(xml)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	items := make([]platform.Item, 0, len(feed.Channel.Items))
 	for _, entry := range feed.Channel.Items {
 		items = append(items, entryToVideo(entry, now, "youtube"))
 	}
-	return items, nil
+	return items, nil, nil
 }
 
 var errChannelNeedsSource = errors.New("youtube: 需要 channelId 或 videoId")

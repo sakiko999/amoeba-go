@@ -1,0 +1,8 @@
+{
+  "id": "bili-hot",
+  "kind": "page",
+  "name": "B站热门",
+  "version": "0.1.0",
+  "color": "#23ade5",
+  "entry": "renderer/index.html"
+}

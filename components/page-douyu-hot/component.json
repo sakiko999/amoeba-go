@@ -1,0 +1,8 @@
+{
+  "id": "douyu-hot",
+  "kind": "page",
+  "name": "斗鱼热门",
+  "version": "0.1.0",
+  "color": "#ff7a00",
+  "entry": "renderer/index.html"
+}

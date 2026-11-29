@@ -49,12 +49,6 @@ type directoryResponse struct {
 	} `json:"data"`
 }
 
-type searchShowResponse struct {
-	Data struct {
-		RelateShow []map[string]any `json:"relateShow"`
-	} `json:"data"`
-}
-
 type searchUserResponse struct {
 	Data struct {
 		RelateUser []map[string]any `json:"relateUser"`

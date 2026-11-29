@@ -1,6 +1,7 @@
-// douyin 数据平台:搜索(scope=entity:抖音号/主页链接查号 + 关键词捕获)
-// 与直播间取流(enter API + ABOGUS JS 签名)。登录态由「登录态与密钥」页扫码
-// 写入载具 profile;关键词搜索仍以 sessionid 门禁判断是否已登录。
+// douyin 数据平台:搜索(entity:抖音号/主页链接查号 + 关键词捕获;live:匿名分区
+// 搜索)、直播间取流(enter API + ABOGUS JS 签名)与直播弹幕(WebMSSDK 签名 + wss)。
+// 登录态由「登录态与密钥」页扫码写入载具 profile;关键词搜索仍以 sessionid
+// 门禁判断是否已登录。直播取流/弹幕默认带登录 cookie(sc.Creds 匿名模式时不带)。
 
 package douyin
 

@@ -126,32 +126,6 @@ func mapAnchorItems(list []map[string]any, t int64) []platform.Item {
 	return items
 }
 
-// mapSearchRoomItems 搜房间 data.relateShow → Live items。
-func mapSearchRoomItems(list []map[string]any, t int64) []platform.Item {
-	items := make([]platform.Item, 0, len(list))
-	for _, raw := range list {
-		rid := platform.JSString(raw["rid"])
-		if rid == "" {
-			continue
-		}
-		items = append(items, platform.Item{
-			ID:         "douyu:" + rid,
-			SourceID:   "live:douyu:search",
-			Kind:       platform.KindLive,
-			Title:      platform.JSString(raw["roomName"]),
-			URL:        platform.Str(baseURL + "/" + rid),
-			Thumbnail:  truthyString(raw["roomSrc"]),
-			Author:     truthyAuthor(raw["nickName"]),
-			FetchedAt:  t,
-			Platform:   "douyu",
-			RoomID:     platform.Str(rid),
-			LiveStatus: liveStatusPtr(liveStatusOf(raw["isLive"], raw["roomType"])),
-			Online:     parseCount(raw["hot"]),
-		})
-	}
-	return items
-}
-
 // categoryItems 分区树 → 目录条目(只列二级分区)。
 func categoryItems(sourceID string, t int64, tree []douyuCategory) []platform.Item {
 	items := make([]platform.Item, 0)

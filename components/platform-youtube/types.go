@@ -165,6 +165,8 @@ type youtubeChannelHit struct {
 	Thumb          string
 	SubsText       string
 	VideoCountText string
+	// Live 频道当前在播场(同一关键词的一次直播搜索结果里按频道 ID 关联)。
+	Live *youtubeChannelLive
 }
 
 // liveMeta 直播/视频的真实元信息(取自 player API)。

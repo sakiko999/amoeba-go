@@ -1,4 +1,4 @@
-// 宿主动态菜单：“+”新建页面与 tab 右键菜单。
+// 宿主动态菜单：“+”新建页面、tab 右键菜单与 chrome 的 webview 调试入口。
 // chrome webview 只有 44px 高，DOM 浮层会被视口裁掉，所以菜单统一由宿主用
 // mygo 原生 Menu 弹出；Popup 即当前光标位置，无需页面上报坐标。
 
@@ -36,4 +36,13 @@ func (m *Manager) PopupTabMenu(instanceID string) {
 		{Label: "关闭右侧", Disabled: idx >= len(m.order)-1, Click: func(*mygo.MenuItem, *mygo.Window) { m.CloseRight(instanceID) }},
 	})
 	menu.Popup(m.win)
+}
+
+// PopupDebugMenu 在 chrome 的调试按钮处选择要检查的 webview。
+func (m *Manager) PopupDebugMenu() {
+	active := m.debugTarget()
+	mygo.NewMenu([]*mygo.MenuItem{
+		{Label: "当前页面", Disabled: active == "", Click: func(*mygo.MenuItem, *mygo.Window) { m.openDevTools(active) }},
+		{Label: "Tab 条 (chrome)", Disabled: m.chrome == nil, Click: func(*mygo.MenuItem, *mygo.Window) { m.openDevTools("") }},
+	}).Popup(m.win)
 }

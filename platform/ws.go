@@ -6,6 +6,7 @@ package platform
 
 import (
 	"context"
+	"crypto/tls"
 	"net/http"
 	"time"
 
@@ -19,7 +20,16 @@ type WSConn struct {
 
 // Dial 建连(带自定义 header;默认 15s 握手超时)。
 func Dial(ctx context.Context, url string, headers map[string]string) (*WSConn, error) {
+	return DialTLS(ctx, url, headers, nil)
+}
+
+// DialTLS 同 Dial,可指定 TLS 配置(douyu 弹幕服只接受 RSA 密钥交换,
+// 需显式放开 CipherSuites)。
+func DialTLS(ctx context.Context, url string, headers map[string]string, tlsConfig *tls.Config) (*WSConn, error) {
 	dialer := &websocket.Dialer{HandshakeTimeout: 15 * time.Second}
+	if tlsConfig != nil {
+		dialer.TLSClientConfig = tlsConfig
+	}
 	httpHeader := http.Header{}
 	for k, v := range headers {
 		httpHeader.Set(k, v)

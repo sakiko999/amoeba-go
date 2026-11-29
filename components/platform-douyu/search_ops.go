@@ -1,5 +1,5 @@
-// douyu search op:live=搜房间(searchRooms),entity=搜主播(searchAnchors)。
-// 两个端点均匿名可用;与渠道形态(live:douyu:anchor)并存。
+// douyu search op:仅 entity=搜主播(searchAnchors,结果自带 LiveStatus)。
+// 与渠道形态(live:douyu:anchor)并存;不提供独立「搜房间」。
 
 package douyu
 
@@ -11,12 +11,8 @@ import (
 
 func searchOps(sc *platform.ServiceContext) platform.Ops {
 	return platform.SearchOps(platform.SearchSpec{
-		Scopes: []platform.SearchScope{platform.SearchLive, platform.SearchEntity},
+		Scopes: []platform.SearchScope{platform.SearchEntity},
 		Search: func(ctx context.Context, p platform.SearchParams) (platform.FetchPage, error) {
-			if p.Scope == platform.SearchLive {
-				items, err := searchRooms(ctx, sc, p.Keyword, p.Page, p.PageSize)
-				return platform.FetchPage{Items: items}, err
-			}
 			items, err := searchAnchors(ctx, sc, p.Keyword, p.Page, p.PageSize)
 			return platform.FetchPage{Items: items}, err
 		},

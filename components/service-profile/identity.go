@@ -63,6 +63,10 @@ func targetOf(ns string, item platform.Item) (ProfileTarget, error) {
 		if t.UID == "" {
 			return t, errors.New("youtube 条目缺少频道 ID(当前条目不是频道搜索结果)")
 		}
+		// 实体搜索的 URL 是频道页;在播时 RoomID 是直播 videoId,直播间卡片要用它播。
+		if t.RoomID != "" {
+			t.URL = "https://www.youtube.com/watch?v=" + t.RoomID
+		}
 	case "weibo":
 		if t.UID == "" {
 			t.UID = firstGroup(weiboUserRe, t.URL)
@@ -83,6 +87,10 @@ func targetOf(ns string, item platform.Item) (ProfileTarget, error) {
 		}
 		if t.UID == "" {
 			return t, errors.New("douyin 条目缺少用户 sec_uid")
+		}
+		// 实体搜索的 URL 是用户主页;RoomID 是直播短号,直播间卡片要用它播。
+		if t.RoomID != "" {
+			t.URL = "https://live.douyin.com/" + t.RoomID
 		}
 	default:
 		return t, fmt.Errorf("平台 %s 不支持个人主页", ns)

@@ -3,6 +3,9 @@
 package bili
 
 import (
+	"bytes"
+	"compress/zlib"
+	"encoding/binary"
 	"testing"
 	"time"
 )
@@ -55,5 +58,35 @@ func TestArgbToHex(t *testing.T) {
 		if got := argbToHex(c.in); got != c.want {
 			t.Errorf("argbToHex(%d) = %q, want %q", c.in, got, c.want)
 		}
+	}
+}
+
+func TestParseBiliDanmakuFrameInflatedPackets(t *testing.T) {
+	inner := biliFrame(5, map[string]any{
+		"cmd": "DANMU_MSG",
+		"info": []any{
+			[]any{0, 1, 25, 0xffffff, 0},
+			"hello",
+			[]any{0, "user"},
+		},
+	}, 0)
+	var z bytes.Buffer
+	w := zlib.NewWriter(&z)
+	if _, err := w.Write(inner); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	outer := biliFrame(5, nil, 2)
+	outer = outer[:16]
+	binary.BigEndian.PutUint32(outer[0:], uint32(16+z.Len()))
+	outer = append(outer, z.Bytes()...)
+	items, err := parseBiliDanmakuFrame(outer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Text != "hello" || items[0].User == nil || *items[0].User != "user" {
+		t.Fatalf("items = %+v", items)
 	}
 }

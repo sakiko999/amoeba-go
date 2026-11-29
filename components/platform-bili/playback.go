@@ -59,5 +59,5 @@ func (c *client) getDanmaku(id string, opts platform.DanmakuInfo) platform.Danma
 	if kind == "vod" {
 		return c.vodDanmakuStream(id, opts.Cookie)
 	}
-	return c.liveDanmakuStream(id, opts.Cookie)
+	return platform.SharedDanmaku("bili", id, "live", c.liveDanmakuStream(id, opts.Cookie))
 }

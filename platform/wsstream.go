@@ -8,6 +8,7 @@ package platform
 
 import (
 	"context"
+	"crypto/tls"
 	"math"
 	"math/rand"
 	"sync"
@@ -16,7 +17,11 @@ import (
 
 // WSStreamOptions WS 流选项(对齐 TS WsStreamOptions)。
 type WSStreamOptions struct {
-	URL            func() string
+	URL func() string
+	// Headers 握手头(douyin 弹幕校验 UA/Cookie/Origin 完整性);nil 不带。
+	Headers map[string]string
+	// TLSConfig 自定义 TLS 配置(斗鱼弹幕服只接受 RSA 密钥交换,Go 默认已禁用)。
+	TLSConfig      *tls.Config
 	Refresh        func() (bool, error)
 	OnOpen         func(*WSConn)
 	OnMessage      func([]byte, *WSConn) ([]DanmakuItem, error)
@@ -97,7 +102,7 @@ func (s *wsStream) connect() {
 	}
 	url := s.opts.URL()
 	go func() {
-		conn, err := Dial(s.ctx, url, nil)
+		conn, err := DialTLS(s.ctx, url, s.opts.Headers, s.opts.TLSConfig)
 		if err != nil {
 			if !s.isStopped() {
 				s.logf("ws 握手失败: %v", err)

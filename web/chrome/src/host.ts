@@ -75,6 +75,9 @@ export function hostApi() {
     openTabContextMenu(instanceId: string): void {
       void callTabs("PopupTabMenu", instanceId);
     },
+    openDebugMenu(): void {
+      void callTabs("PopupDebugMenu");
+    },
     closeTab(instanceId: string): void {
       void callTabs("Close", instanceId);
     },

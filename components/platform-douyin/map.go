@@ -17,6 +17,8 @@ type userHit struct {
 	uniqueID     string
 	followers    float64
 	hasFollowers bool
+	// live 仅在拿到直播状态时非 nil;拿不到就留空,不臆造状态。
+	live *liveInfo
 }
 
 // userItem 用户命中 → Item(url 固定用户主页;ID 取 secUid 末 12 位)。
@@ -40,6 +42,11 @@ func userItem(hit userHit, fetchedAt int64) platform.Item {
 	}
 	if summary := userSummary(hit); summary != "" {
 		item.Summary = platform.Str(summary)
+	}
+	if hit.live != nil {
+		item.Platform = "douyin"
+		item.LiveStatus = hit.live.status
+		item.RoomID = platform.StrOmit(hit.live.webRID)
 	}
 	return item
 }

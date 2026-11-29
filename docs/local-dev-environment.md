@@ -96,3 +96,50 @@ WebView2 应用。测试导致的弹窗可作为优先排查方向,但不要省�
   这不是放宽业务代码的 lint。
 - `web/page-vendor/scripts/build.ts:36` 对空模块列表显式报错,避免生成不可用的
   vendor entry。
+
+## 正式版为什么带终端窗口(2026-11-26 修复)
+
+现象:安装版启动时多一个 console 黑框,所有 `log.Printf` 都打在那里。
+
+根因:构建走的是 `scripts/build.ts` 里的裸 `go build`,不是 `mygo build`。后者会加
+`-H=windowsgui`(`mygo` 的 `cmd/mygo/build.go`)并把 `mygo.production=1` 链进去;裸
+`go build` 两者都没有,于是:
+
+1. 二进制是 console 子系统 → 双击/快捷方式启动带黑框;
+2. `mygo.IsDev()` 为 true → 原生 UI inspector 默认开、`MYGO_DEV` 语义生效。
+
+修复(`scripts/build.ts` 的 `build` 分支):`-ldflags "-s -w -H=windowsgui -X
+github.com/egoist/mygo.production=1"` + `-tags
+release,mygo_nodownload,mygo_noinspector`。验证:`PE subsystem` 读出来是 2(GUI)
+而非 3(Console)。
+
+配套:`mygo_nodownload` 让 ffi 不再下载 native 库,所以 sqlite 插件的
+`Sqlitecore.dll` 必须随包走。单文件发布没有 exe 旁的 dll,改为
+`scripts/fetch-native.ts` 下载到 `tmp/native/` → `native_release.go` `go:embed`
+→ 启动时解包到 `%LOCALAPPDATA%\<app>\native\<hash>\` 并设 `MYGO_NATIVE_SQLITECORE`
+指给 ffi。dll 被加载后进程锁定,故解包目录按内容 hash 版本化(升级换目录,不覆盖)。
+
+## dev 实例复用正式版登录态
+
+正式版 exe 名是 `amoeba-go.exe`,`App.Name()` = `amoeba-go` → userData
+`%APPDATA%\amoeba-go`、cache `%LOCALAPPDATA%\amoeba-go`。dev 跑 `go run .` 时二进制
+叫 `mygo-host`,若不固定名字,两套目录互不可见,dev 永远处于未登录态。
+
+现在 `main.go` 统一 `mygo.App.SetName("amoeba-go")`,并在 dev 构建
+(`mygo.IsDev()`)下用 `SetPath` 把 userData/cache 改到 `amoeba-go-dev`(sqlite、
+缓存、主题各写各的);载具 profile 根(`profileRoot`)与凭据镜像
+(`credentialsPath` → `%APPDATA%\amoeba-go\credentials.json`)都指回正式版。代价:
+WebView2 user data folder 不能并发——同一平台的载具别在正式版与 dev 同时跑,
+否则第二个进程等不到 `DevToolsActivePort`。
+
+`-anon`(dev 默认 true)通过 `platform.Credentials.SetAnonymous` 让所有平台的默认
+cookie 解析一律未命中(显式传入的 cookie 参数不受影响),避免调试时的高频请求
+带登录凭证触发风控;正式版默认 false(低频真实使用,带登录态拿流更稳)。
+登录态页/密钥页用 `StoredLookup` 读镜像,不受 `-anon` 影响——`-anon` 只改请求。
+
+## 退出清理
+
+jsrunner 的隐藏窗口是主窗口的**子窗口**,主窗口关闭时连带销毁;否则它会留在
+mygo 窗口列表里,关掉主窗口后进程不退出,载具子进程(WebView2)也就不会清理。
+`App.OnQuit` 里 `browserPool.StopAll()` 回收全部载具;`StopAll` 与冷启动有竞态,
+启动中的实例会被标记,起来后立刻停掉,避免断电式残留。

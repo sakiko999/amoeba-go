@@ -11,7 +11,7 @@ import (
 
 func TestSearchOpsValidation(t *testing.T) {
 	spec := SearchSpec{
-		Scopes: []SearchScope{SearchLive, SearchEntity},
+		Scopes: []SearchScope{SearchEntity},
 		Search: func(ctx context.Context, p SearchParams) (FetchPage, error) {
 			return FetchPage{Items: []Item{{ID: "x", Title: "t", FetchedAt: 1}}}, nil
 		},
@@ -23,7 +23,7 @@ func TestSearchOpsValidation(t *testing.T) {
 		params   string
 		contains string
 	}{
-		{"空 keyword", `{"keyword":"  ","scope":"live"}`, "keyword"},
+		{"空 keyword", `{"keyword":"  ","scope":"entity"}`, "keyword"},
 		{"缺 scope", `{"keyword":"x"}`, "不支持 scope"},
 		{"未知 scope", `{"keyword":"x","scope":"video"}`, "不支持 scope"},
 	}
@@ -66,8 +66,8 @@ func TestSearchOpsDefaultsAndItems(t *testing.T) {
 }
 
 func TestSearchTags(t *testing.T) {
-	tags := SearchTags(SearchLive, SearchEntity)
-	if len(tags) != 2 || tags[0] != "search.live" || tags[1] != "search.entity" {
+	tags := SearchTags(SearchEntity)
+	if len(tags) != 1 || tags[0] != "search.entity" {
 		t.Errorf("tags = %v", tags)
 	}
 }

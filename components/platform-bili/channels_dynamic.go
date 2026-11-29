@@ -46,7 +46,13 @@ func (s *dynamicSource) Fetch(ctx context.Context) (platform.FetchResult, error)
 	if err != nil {
 		return platform.FetchResult{}, err
 	}
-	return platform.FetchResult{Items: s.c.dynamicItems(ctx, page.items, s.c.now())}, nil
+	result := platform.FetchResult{Items: s.c.dynamicItems(ctx, page.items, s.c.now())}
+	if page.hasMore && page.offset != "" {
+		next := page.offset
+		result.Cursor = &next
+		result.HasMore = platform.Bool(true)
+	}
+	return result, nil
 }
 
 // FetchMore offset 游标翻页：无 cursor 时先拉首页拿下一页 token（条目丢弃）。

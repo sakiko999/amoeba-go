@@ -149,23 +149,6 @@ func TestAnchorChannel(t *testing.T) {
 	}
 }
 
-func TestSearchRooms(t *testing.T) {
-	withDouyuServer(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/japi/search/api/searchShow" {
-			http.NotFound(w, r)
-			return
-		}
-		io.WriteString(w, `{"data":{"relateShow":[{"rid":31,"roomName":"房","isLive":1,"roomType":0,"roomSrc":"src","nickName":"主播","hot":"10万+"},{"rid":32,"roomName":"录播","isLive":0,"roomType":0}]}}`)
-	})
-	items, err := searchRooms(context.Background(), testContextWithJS(nil), "房", 1, 20)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(items) != 2 || *items[0].Online != 100000 || *items[1].LiveStatus != platform.LiveStatusOffline {
-		t.Fatalf("items = %+v", items)
-	}
-}
-
 func TestCategoriesChannel(t *testing.T) {
 	withDouyuServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/cate/list" {

@@ -6,8 +6,11 @@ package player
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
+	"time"
 
+	"github.com/egoist/mygo"
 	"mygo-host/platform"
 )
 
@@ -82,6 +85,57 @@ func TestPlayThroughGateway(t *testing.T) {
 	if !opener.h5Open || len(opener.h5.Streams) != 2 || opener.h5.Kind != "video" ||
 		opener.h5.Title != "视频" || opener.h5.Namespace != "bilibili" {
 		t.Errorf("h5 target = %+v (open=%v)", opener.h5, opener.h5Open)
+	}
+}
+
+// Danmaku 把平台返回的进程内流接成 Channel 批次;ctx 取消时方法返回并退订。
+// 零值 Channel 的 Send 返回 ErrChannelClosed(不 panic),可验证桥接与退订。
+func TestDanmakuBridgesChannel(t *testing.T) {
+	svc, comp, err := NewService(&recordingOpener{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var unsubscribed bool
+	var sent int
+	gw := &fakeGateway{result: platform.DanmakuOpResult{
+		ID: "1",
+		Subscribe: func(onItems func([]platform.DanmakuItem)) func() {
+			sent++
+			onItems([]platform.DanmakuItem{{Text: "hi"}})
+			return func() { unsubscribed = true }
+		},
+	}}
+	if err := comp.Activate(gw); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	ch := &mygo.Channel[[]platform.DanmakuItem]{}
+	done := make(chan error, 1)
+	go func() {
+		done <- svc.Danmaku(ctx, DanmakuParams{Namespace: "douyin", URL: "https://live.douyin.com/1"}, ch)
+	}()
+	for sent == 0 {
+		select {
+		case <-time.After(2 * time.Second):
+			t.Fatal("未订阅弹幕流")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	if gw.op != "douyin.danmaku" {
+		t.Errorf("op = %q", gw.op)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Errorf("Danmaku = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("ctx 取消后 Danmaku 未返回")
+	}
+	if !unsubscribed {
+		t.Error("ctx 取消应退订")
 	}
 }
 

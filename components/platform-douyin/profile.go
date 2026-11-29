@@ -1,11 +1,12 @@
-// douyin 抖音号查号:iesdouyin 匿名资料接口 + 进程内缓存(键=原始抖音号,
-// 无 TTL、不缓存未命中;与 TS lib/profile.ts 一致)。
+// douyin 用户资料:iesdouyin 匿名查号 + 进程内缓存(键=原始抖音号,无 TTL、
+// 不缓存未命中);网页版 profile/other 补直播状态(live_status 只在该接口)。
 
 package douyin
 
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
 
@@ -85,4 +86,84 @@ func notFoundError(uniqueID, detail string) error {
 		detail = "资料接口无此用户"
 	}
 	return fmt.Errorf("%w「%s」：%s（请检查抖音号，或改用用户主页链接）", errAccountNotFound, uniqueID, detail)
+}
+
+// liveInfo 直播状态补充信息;webRID 是可订阅的短号(unique_id 优先,其次非 0 short_id)。
+type liveInfo struct {
+	status *platform.LiveStatus
+	webRID string
+}
+
+// fetchLiveInfo 网页版资料接口查直播状态(匿名可用,需 ABogus 签名 + ttwid)。
+// 字段语义见 TS profile.ts:live_status 1=直播中;room_id_str 是长号,不能当订阅参数。
+func fetchLiveInfo(ctx context.Context, sc *platform.ServiceContext, secUID string) (liveInfo, error) {
+	signed, err := signDouyinURL(ctx, sc, profileAPI+"?"+profileParams(secUID), uaEnter)
+	if err != nil {
+		return liveInfo{}, err
+	}
+	res, err := sc.HTTP.Do(ctx, platform.Request{
+		URL: signed,
+		Headers: map[string]string{
+			"user-agent": uaEnter,
+			"referer":    "https://www.douyin.com/user/" + secUID,
+			"cookie":     douyinCookie(ctx, sc),
+		},
+	})
+	if err != nil {
+		return liveInfo{}, err
+	}
+	if res.Status < 200 || res.Status >= 300 {
+		return liveInfo{}, fmt.Errorf("HTTP %d: %s", res.Status, profileAPI)
+	}
+	var data profileOtherResponse
+	if err := platform.UnmarshalJSON(platform.RawJSON(res.Body), &data); err != nil {
+		return liveInfo{}, err
+	}
+	if n, ok := platform.JSNumber(data.StatusCode); !ok || n != 0 {
+		return liveInfo{}, fmt.Errorf("抖音用户资料不可用:%s", platform.JSString(data.StatusMsg))
+	}
+	if data.User == nil {
+		return liveInfo{}, fmt.Errorf("抖音用户资料为空(可能被风控)")
+	}
+	return liveInfo{status: liveStatusOf(data.User.LiveStatus), webRID: webRIDOf(data.User)}, nil
+}
+
+// profileParams 网页版资料接口参数(对齐 TS profile.ts 的 URLSearchParams 顺序)。
+func profileParams(secUID string) string {
+	params := url.Values{}
+	for _, kv := range [][2]string{
+		{"device_platform", "webapp"}, {"aid", "6383"}, {"channel", "channel_pc_web"},
+		{"publish_video_strategy_type", "2"}, {"source", "channel_pc_web"},
+		{"sec_user_id", secUID}, {"personal_center_strategy", "1"},
+		{"profile_other_record_enable", "1"}, {"land_to", "1"}, {"cookie_enabled", "true"},
+		{"screen_width", "1980"}, {"screen_height", "1080"}, {"browser_language", "zh-CN"},
+		{"browser_platform", "Win32"}, {"browser_name", "Edge"},
+		{"browser_version", "125.0.0.0"}, {"browser_online", "true"},
+	} {
+		params.Set(kv[0], kv[1])
+	}
+	return params.Encode()
+}
+
+// liveStatusOf 只认明确返回 0/1 的 live_status;缺失或异常留空,不臆造状态。
+func liveStatusOf(raw any) *platform.LiveStatus {
+	n, ok := platform.JSNumber(raw)
+	if !ok {
+		return nil
+	}
+	status := platform.LiveStatusOffline
+	if n == 1 {
+		status = platform.LiveStatusLive
+	}
+	return &status
+}
+
+// webRIDOf 可订阅短号:unique_id 优先,short_id 为 "0"/空时视为没有。
+func webRIDOf(user *profileOtherUser) string {
+	for _, raw := range []any{user.UniqueID, user.ShortID} {
+		if value := strings.TrimSpace(platform.JSString(raw)); value != "" && value != "0" {
+			return value
+		}
+	}
+	return ""
 }

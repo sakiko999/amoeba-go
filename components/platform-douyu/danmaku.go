@@ -9,6 +9,7 @@ package douyu
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"math"
 	"strings"
@@ -104,14 +105,29 @@ func douyuColorOf(col string) *string {
 	return platform.Str(hex)
 }
 
-// danmakuStream 订阅即建连(进房 + 心跳),退订断开;生命周期走共享
-// platform.CreateWSStream(重连/心跳/熔断),平台差异只剩协议帧。
+func douyuLoginFrames(roomID string) [][]byte {
+	return [][]byte{
+		douyuFrame("type@=loginreq/roomid@=" + roomID + "/"),
+		douyuFrame("type@=joingroup/rid@=" + roomID + "/gid@=-9999/"),
+	}
+}
+
+// danmakuStream 订阅即建连(进房 + 心跳),退订断开;同房间复用由
+// GetDanmaku 入口的 platform.SharedDanmaku 负责,重连/心跳/熔断走
+// platform.CreateWSStream,本文件只处理协议差异。
 func danmakuStream(sc *platform.ServiceContext, roomID string) platform.DanmakuStream {
 	return platform.CreateWSStream(context.Background(), platform.WSStreamOptions{
 		URL: func() string { return wsURL },
+		// danmuproxy 只提供 RSA 密钥交换套件(TLS_RSA_WITH_AES_256_GCM_SHA384),
+		// Go 默认已不再启用,不显式列出会握手失败。
+		TLSConfig: &tls.Config{
+			MinVersion:   tls.VersionTLS12,
+			CipherSuites: []uint16{tls.TLS_RSA_WITH_AES_256_GCM_SHA384},
+		},
 		OnOpen: func(conn *platform.WSConn) {
-			_ = conn.Write(douyuFrame("type@=loginreq/roomid@" + roomID + "/"))
-			_ = conn.Write(douyuFrame("type@=joingroup/rid@" + roomID + "/gid@=-9999/"))
+			for _, frame := range douyuLoginFrames(roomID) {
+				_ = conn.Write(frame)
+			}
 		},
 		OnMessage: func(data []byte, _ *platform.WSConn) ([]platform.DanmakuItem, error) {
 			return parseDouyuFrame(data), nil

@@ -136,48 +136,6 @@ func mapAnchorRow(row searchRow, t int64) *platform.Item {
 	return &item
 }
 
-// mapSearchRoom 房间搜索结果行 → Live item(room_id 可能错,用主播桶修正)。
-func mapSearchRoom(row searchRow, anchors []searchRow, t int64) *platform.Item {
-	roomID := findRoomID(row, anchors)
-	if roomID == "" {
-		return nil
-	}
-	nick := strVal(row.GameNick)
-	item := platform.Item{
-		ID:         "huya:" + roomID,
-		SourceID:   "live:huya:search",
-		Kind:       platform.KindLive,
-		Title:      firstNonEmpty(strVal(row.GameIntroduction), strVal(row.GameRoomName)),
-		FetchedAt:  t,
-		URL:        platform.Str("https://www.huya.com/" + roomID),
-		Thumbnail:  platform.StrOmit(ossCover(strVal(row.GameScreenshot))),
-		Platform:   "huya",
-		RoomID:     platform.Str(roomID),
-		LiveStatus: liveStatusPtr(platform.LiveStatusLive),
-		Online:     platform.Int(numVal(row.GameTotalCount)),
-	}
-	if nick != "" {
-		item.Author = &platform.Author{Name: nick}
-	}
-	return &item
-}
-
-// findRoomID 用 uid+yyid 在主播桶里找真实 room_id,找不到回退原值。
-func findRoomID(row searchRow, anchors []searchRow) string {
-	fallback := strVal(row.RoomID)
-	uid, yyid := strVal(row.UID), strVal(row.YYID)
-	for _, anchor := range anchors {
-		if strVal(anchor.UID) != uid || strVal(anchor.YYID) != yyid {
-			continue
-		}
-		if id := strVal(anchor.RoomID); id != "" {
-			return id
-		}
-		break
-	}
-	return fallback
-}
-
 // mapCategoryRows 二级分区 → Category item(点开用 live:huya:category + gameId)。
 func mapCategoryRows(sourceID string, t int64, subs []subCategory) []platform.Item {
 	items := make([]platform.Item, 0, len(subs))

@@ -15,7 +15,7 @@
  * 带 headers 的 mp4 原生播可能 403 —— 当前如实提示;hls.js 经 xhrSetup 可带。
  */
 
-import type { MediaStream, PlaybackChapter, ResolvePlayback } from "./types.ts"
+import type { DanmakuStream, MediaStream, PlaybackChapter, ResolvePlayback } from "./types.ts"
 import { ERROR_KIND_LABEL, errorKindOf } from "./errors.ts"
 import { useEffect, useMemo, useRef, useState } from "react"
 
@@ -62,9 +62,8 @@ const MS_BTN =
  * 播放器内的加载 / 失败 / 空态统一样式块。
  *
  * 为什么不用 desktop 的 StateBlock:player 是独立包(desktop 依赖它,不能反向依赖)。
- * 这里给一份同形的最小实现 —— 关键是**自身撑出 16:9**,这样解析完成后画面接管,
- * 舞台高度不跳(旧实现是 48px 空白环,左上角,解析完整个区域突然撑开);
- * 宽度按 100vh×16/9 自封顶(与 VideoShell 的黑边舞台同一约束,超高窗口不溢出)。
+ * 这里给一份同形的最小实现 —— 铺满播放器舞台,内容居中;
+ * 解析完成、画面接管时不改变舞台尺寸。
  *
  * ⚠️ **配色写死黑底白字,不走主题变量**(2026-10-14 用户反馈「浅色很怪」)：
  * 这是**播放舞台**的占位。浅色主题下 `--surface-2` 是近白色,整块舞台突然白闪一下
@@ -85,7 +84,7 @@ function MediaState({
 }) {
   // ⚠️ 无圆角(与 VideoShell/PlayerControls 同契约):播放器满幅方角,是产品设计。
   return (
-    <div className="flex aspect-video w-full max-w-[calc(100vh*16/9)] flex-col items-center justify-center gap-2.5 overflow-hidden bg-black p-6 text-center">
+    <div className="flex h-full w-full flex-col items-center justify-center gap-2.5 overflow-hidden bg-black p-6 text-center">
       {tone === "loading" ? (
         <SpinnerIcon className="h-8 w-8 animate-spin text-white/70" />
       ) : (
@@ -131,6 +130,7 @@ export function unlockAudioPlayback(): void {
 export function PlayableMedia({
   streams,
   resolve,
+  danmaku: danmakuProp,
   className,
   onError,
   autoResolve = true,
@@ -152,6 +152,11 @@ export function PlayableMedia({
   streams?: MediaStream[]
   /** 懒解析函数:点击播放时调用,返回可播流 + 弹幕能力(core 探测 DanmakuPlayable 附带)。 */
   resolve?: () => Promise<ResolvePlayback>
+  /**
+   * 宿主直接给的弹幕流(流已在手、不经 resolve 时用)。resolve 结果里的 danmaku
+   * 优先;两者都没有则不渲染弹幕层。
+   */
+  danmaku?: DanmakuStream
   className?: string
   onError?: (err: unknown) => void
   /** 挂载后立即懒解析起播(默认开启,无需点「播放」按钮)。 */
@@ -234,11 +239,12 @@ export function PlayableMedia({
   // 只判 !!url 会把 bili 视频全判成无可播(卡在「正在解析」)。
   const hasPlayable = playStreams.some((s) => !!s.url || !!s.dashManifest)
   // 弹幕总开关关闭时不把流交给弹幕层(不建连接,而非建了再隐藏)。
-  const danmaku = showDanmaku ? resolved?.danmaku : undefined
+  const activeDanmaku = resolved?.danmaku ?? danmakuProp
+  const danmaku = showDanmaku ? activeDanmaku : undefined
   // 控件栏里的开关:解析结果带弹幕才出现。enabled 用 showDanmaku(而不是 danmaku),
   // 关闭时流被丢弃但仍保留能力,按钮不会随流一起消失。
   const danmakuControl =
-    resolved?.danmaku && onToggleDanmaku ? { enabled: showDanmaku, onToggle: onToggleDanmaku } : undefined
+    activeDanmaku && onToggleDanmaku ? { enabled: showDanmaku, onToggle: onToggleDanmaku } : undefined
 
   async function handlePlay() {
     if (!resolve) return
@@ -680,10 +686,9 @@ export function PlayableMedia({
   }
 
   // 未知流类型:兜底原生 <video>(如 youtube 直链失败兜底的 format:"web")。
-  // 统一自撑 16:9(与 VideoShell 对齐):容器 padding-top 撑高,video absolute 填满,
-  // 未初始化的 video 不会以默认 300x150 尺寸悬浮。
+  // 铺满黑底舞台,画面由 object-contain 保留比例。
   return (
-    <div className="relative w-full bg-black" style={{ paddingTop: "56.25%" }}>
+    <div className="relative h-full w-full bg-black">
       <video
         ref={videoRef}
         src={stream.url}

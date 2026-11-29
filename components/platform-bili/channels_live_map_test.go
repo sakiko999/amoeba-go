@@ -78,6 +78,19 @@ func TestLiveHotMapping(t *testing.T) {
 	mustContain(t, req.Header.Get("cookie"), "buvid3=ANON_B3", "buvid 必带")
 }
 
+func TestLiveHotFirstPageCarriesCursor(t *testing.T) {
+	_, _, list := newServiceChannel(t, func(req *http.Request) (*http.Response, error) {
+		return jsonResponse(http.StatusOK, `{"code":0,"data":{"list":[
+			{"roomid":24022841,"title":"热门","uname":"主播","online":999}
+		],"has_more":1}}`), nil
+	})
+	ch := channelByKey(t, list, "bili:live:hot")
+	first := fetchSource(t, ch, platform.SourceInfo{})
+	if first.Cursor == nil || *first.Cursor != "2" || first.HasMore == nil || !*first.HasMore {
+		t.Errorf("首屏 cursor/hasMore = %v/%v", first.Cursor, first.HasMore)
+	}
+}
+
 func TestLiveAreasMapping(t *testing.T) {
 	_, fs, list := newServiceChannel(t, func(req *http.Request) (*http.Response, error) {
 		return jsonResponse(http.StatusOK, `{"code":0,"data":[

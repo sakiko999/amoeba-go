@@ -58,6 +58,8 @@ type pooled struct {
 	lastEnd   time.Time
 	waiters   int
 	stopTimer *time.Timer
+	// exited 标记 StopAll 已发生;启动完成后据此立刻停掉,不再入池。
+	exited bool
 }
 
 // Pool 管理按 profile 隔离的载具进程集合。
@@ -195,6 +197,16 @@ func (p *Pool) Acquire(ctx context.Context, profile string) (*Lease, error) {
 			err = ctx.Err()
 		}
 		p.mu.Lock()
+		if e.exited {
+			// 启动期间宿主退出:该实例不能入池(池已清空),立即停掉。
+			delete(p.entries, profile)
+			p.wakeAllLocked()
+			p.mu.Unlock()
+			if inst != nil {
+				_ = inst.stopCarrier()
+			}
+			return nil, fmt.Errorf("browser: 宿主退出,取消 %s 载具启动", profile)
+		}
 		if err != nil {
 			delete(p.entries, profile)
 			p.wakeAllLocked()
@@ -325,6 +337,7 @@ func (p *Pool) StopAll() {
 		if e.stopTimer != nil {
 			e.stopTimer.Stop()
 		}
+		e.exited = true
 	}
 	p.wakeAllLocked()
 	p.mu.Unlock()

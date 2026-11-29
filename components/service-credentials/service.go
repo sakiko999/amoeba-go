@@ -81,11 +81,12 @@ type StatusResult struct {
 }
 
 // Status 从 credentials.json 镜像计算登录态:载具按任务启停,不在轮询路径上
-// 启动任何进程;镜像在登录成功/退出登录时更新。
+// 启动任何进程;镜像在登录成功/退出登录时更新。用 StoredLookup 以忽略 -anon,
+// 匿名只影响平台请求,不该把页面上的登录态也改成「未登录」。
 func (s *Service) Status(context.Context) (StatusResult, error) {
 	res := StatusResult{Platforms: []PlatformStatus{}}
 	for _, pf := range s.order {
-		raw, stored := s.creds.Lookup(pf.ID)
+		raw, stored := s.creds.StoredLookup(pf.ID)
 		cookies := login.ParseCookiePairs(raw)
 		item := PlatformStatus{ID: pf.ID, Label: pf.Label, Color: pf.Color, Stored: stored}
 		if stored {
@@ -133,9 +134,9 @@ func (s *Service) flow(id string) (login.Flow, error) {
 	return pf, nil
 }
 
-// mirrorCookies 读 credentials.json 镜像(不碰载具)。
+// mirrorCookies 读 credentials.json 镜像(不碰载具);登录流程据此判断 already。
 func (s *Service) mirrorCookies(id string) map[string]string {
-	raw, _ := s.creds.Lookup(id)
+	raw, _ := s.creds.StoredLookup(id)
 	return login.ParseCookiePairs(raw)
 }
 

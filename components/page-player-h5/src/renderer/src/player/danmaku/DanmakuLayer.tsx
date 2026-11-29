@@ -252,8 +252,6 @@ export function DanmakuLayer({
     }
   }, [])
 
-  // ⚠️ canvas 必须与 <video> 同款定位 `absolute inset-0 h-full w-full`——VideoShell 容器
-  // 用 paddingTop 撑高(content 高 0),仅 `inset-0` 会按 padding box 拉伸,实测 canvas 尺寸
-  // 异常(撑到巨大,盖住视频 + rAF 每帧开销暴增)。h-full w-full 显式对齐 video 区域。
+  // 弹幕铺满播放器舞台(不跟随视频黑边)：舞台尺寸就是 canvas 绘制区域。
   return <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden />
 }

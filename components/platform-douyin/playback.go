@@ -1,5 +1,6 @@
 // douyin 播放能力:live.douyin.com/<web_rid> → 直播间取流(kind=live)。
-// 路由正则只用捕获组(RE2 兼容);extractId 取 pathname 最后一个非空段。
+// 弹幕:WebMSSDK 签名 + wss PushFrame(见 danmaku.go)。路由正则只用捕获组
+// (RE2 兼容);extractId 取 pathname 最后一个非空段。
 
 package douyin
 
@@ -25,6 +26,9 @@ func newPlayback(sc *platform.ServiceContext) *platform.Playback {
 		}},
 		ResolveLivePlay: func(ctx context.Context, id string, _ platform.ResolveInfo) ([]platform.Stream, error) {
 			return resolveLiveStreams(ctx, sc, id)
+		},
+		GetDanmaku: func(id string, _ platform.DanmakuInfo) platform.DanmakuStream {
+			return platform.SharedDanmaku("douyin", id, "live", danmakuStream(sc, id))
 		},
 	}
 }

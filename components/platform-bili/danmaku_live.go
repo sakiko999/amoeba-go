@@ -86,6 +86,25 @@ func inflateBiliBody(ver uint16, data []byte) []byte {
 	return plain
 }
 
+// biliPayloads op 帧体 → 可解析的 JSON 负载。ver=2 的 zlib 解压结果仍是
+// 16B 头协议包（可能粘多个），必须递归拆包；不能把整个解压结果当文本，
+// 否则内层二进制头会被当成 JSON 前缀，消息可能整段丢失。
+func biliPayloads(ver uint16, data []byte) [][]byte {
+	if ver != 2 {
+		return [][]byte{data}
+	}
+	plain := inflateBiliBody(ver, data)
+	packets := parseBiliPackets(plain)
+	if len(packets) == 0 {
+		return [][]byte{plain}
+	}
+	var out [][]byte
+	for _, packet := range packets {
+		out = append(out, biliPayloads(packet.ver, packet.body)...)
+	}
+	return out
+}
+
 // isAuthRejected op=8 进房回 code!=0（空 body / 非 JSON 视为成功）。
 func isAuthRejected(p biliPacket) bool {
 	if p.op != 8 {
@@ -114,24 +133,26 @@ func parseBiliDanmakuFrame(data []byte) ([]platform.DanmakuItem, error) {
 		if p.op != 5 {
 			continue
 		}
-		text := string(inflateBiliBody(p.ver, p.body))
-		for _, line := range strings.FieldsFunc(text, func(r rune) bool { return r <= 0x1f }) {
-			var msg struct {
-				Cmd  string `json:"cmd"`
-				Info []any  `json:"info"`
+		for _, payload := range biliPayloads(p.ver, p.body) {
+			text := string(payload)
+			for _, line := range strings.FieldsFunc(text, func(r rune) bool { return r <= 0x1f }) {
+				var msg struct {
+					Cmd  string `json:"cmd"`
+					Info []any  `json:"info"`
+				}
+				if json.Unmarshal([]byte(line), &msg) != nil || msg.Cmd != "DANMU_MSG" {
+					continue
+				}
+				text, user, color := danmuFields(msg.Info)
+				if text == "" {
+					continue
+				}
+				items = append(items, platform.DanmakuItem{
+					Text:  text,
+					User:  &user,
+					Color: platform.Str(argbToHex(color)),
+				})
 			}
-			if json.Unmarshal([]byte(line), &msg) != nil || msg.Cmd != "DANMU_MSG" {
-				continue
-			}
-			text, user, color := danmuFields(msg.Info)
-			if text == "" {
-				continue
-			}
-			items = append(items, platform.DanmakuItem{
-				Text:  text,
-				User:  &user,
-				Color: platform.Str(argbToHex(color)),
-			})
 		}
 	}
 	return items, nil

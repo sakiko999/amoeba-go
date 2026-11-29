@@ -63,7 +63,7 @@ func playback(sc *platform.ServiceContext) *platform.Playback {
 		},
 		// YouTube 弹幕是 live chat 轮询(videoId);VOD 无弹幕。
 		GetDanmaku: func(id string, opts platform.DanmakuInfo) platform.DanmakuStream {
-			return createLiveChatPoller(sc, id)
+			return platform.SharedDanmaku("youtube", id, "live", createLiveChatPoller(sc, id))
 		},
 	}
 }
@@ -73,7 +73,7 @@ func New(sc *platform.ServiceContext) platform.Spec {
 	return platform.Spec{
 		Namespace: "youtube",
 		Label:     "YouTube",
-		Tags:      append([]string{"platform.data"}, platform.SearchTags(platform.SearchLive, platform.SearchEntity)...),
+		Tags:      append([]string{"platform.data"}, platform.SearchTags(platform.SearchEntity)...),
 		Ops: platform.MergeOps(
 			platform.FeedOps(platform.FeedSpec{
 				Channels: channels(sc),

@@ -1,0 +1,8 @@
+{
+  "id": "youtube-category",
+  "kind": "page",
+  "name": "YouTube 分区",
+  "version": "0.1.0",
+  "color": "#ff0000",
+  "entry": "renderer/index.html"
+}

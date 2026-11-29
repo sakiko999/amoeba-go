@@ -219,3 +219,46 @@ func TestPoolStopAll(t *testing.T) {
 		t.Fatalf("StopAll 后 status = %+v", st)
 	}
 }
+
+// 宿主在载具冷启动期间退出(端口未就绪,最久 20s):启动完成后必须立刻停掉,
+// 不能把实例留在池外变成孤儿 WebView2 进程(会锁住 profile)。
+func TestPoolStopAllDuringStartup(t *testing.T) {
+	h := newPoolHarness(t, 4, time.Minute)
+	releaseStart := make(chan struct{})
+	h.p.newInstance = func(_ context.Context, profile string) (*instance, error) {
+		<-releaseStart
+		h.mu.Lock()
+		h.created[profile]++
+		h.mu.Unlock()
+		return &instance{profile: profile, stop: func() error {
+			h.mu.Lock()
+			h.stopped[profile]++
+			h.mu.Unlock()
+			return nil
+		}}, nil
+	}
+	got := make(chan error, 1)
+	go func() { _, err := h.p.Acquire(context.Background(), "douyin"); got <- err }()
+	// 等 Acquire 进入启动阶段,再模拟宿主退出。
+	for i := 0; i < 100; i++ {
+		h.p.mu.Lock()
+		e := h.p.entries["douyin"]
+		starting := e != nil && e.starting
+		h.p.mu.Unlock()
+		if starting {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	h.p.StopAll()
+	close(releaseStart)
+	if err := <-got; err == nil {
+		t.Fatal("退出期间启动的实例不应成功入池")
+	}
+	h.mu.Lock()
+	stopped := h.stopped["douyin"]
+	h.mu.Unlock()
+	if stopped != 1 {
+		t.Fatalf("启动中退出应停掉载具, stopped=%d", stopped)
+	}
+}

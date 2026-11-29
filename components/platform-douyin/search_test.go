@@ -33,6 +33,92 @@ func withUserInfoServer(t *testing.T, handler http.HandlerFunc) *int {
 	return &calls
 }
 
+// withProfileServer 覆写网页版资料接口地址;返回请求计数指针。
+func withProfileServer(t *testing.T, handler http.HandlerFunc) *int {
+	t.Helper()
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		handler(w, r)
+	}))
+	old := profileAPI
+	profileAPI = srv.URL + "/aweme/v1/web/user/profile/other/"
+	t.Cleanup(func() {
+		profileAPI = old
+		srv.Close()
+	})
+	return &calls
+}
+
+func TestLookupByAccountEnrichesLive(t *testing.T) {
+	resetState()
+	t.Cleanup(resetState)
+	withLiveServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Set-Cookie", "ttwid=warm; Path=/")
+	})
+	withUserInfoServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write(fixture(t, "user_info.json"))
+	})
+	profileCalls := withProfileServer(t, func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query()
+		if query.Get("sec_user_id") != "MS4wLjABAAAApvcyinse" || query.Get("a_bogus") == "" ||
+			r.Header.Get("cookie") != "ttwid=warm" {
+			t.Errorf("profile 请求不正确: %v / cookie=%q", query, r.Header.Get("cookie"))
+		}
+		io.WriteString(w, `{"status_code":0,"user":{"live_status":1,"room_id_str":"7000000000000000001","unique_id":"pvcyinse","short_id":"0"}}`)
+	})
+	item, err := feedItem(t, "pvcyinse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *profileCalls != 1 {
+		t.Errorf("直播状态请求数 = %d, want 1", *profileCalls)
+	}
+	if item.LiveStatus == nil || *item.LiveStatus != platform.LiveStatusLive {
+		t.Errorf("liveStatus = %v", item.LiveStatus)
+	}
+	if item.RoomID == nil || *item.RoomID != "pvcyinse" {
+		t.Errorf("roomId 应取可订阅短号: %v", item.RoomID)
+	}
+	if item.Platform != "douyin" {
+		t.Errorf("platform = %q", item.Platform)
+	}
+}
+
+func TestLookupByAccountLiveFailureIsNonFatal(t *testing.T) {
+	resetState()
+	t.Cleanup(resetState)
+	withLiveServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Set-Cookie", "ttwid=warm; Path=/")
+	})
+	withUserInfoServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write(fixture(t, "user_info.json"))
+	})
+	withProfileServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	})
+	item, err := feedItem(t, "pvcyinse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item.LiveStatus != nil || item.RoomID != nil {
+		t.Errorf("拿不到直播状态应留空: %+v", item)
+	}
+}
+
+// feedItem 走 searchUsers 取唯一命中条目(与生产路径一致)。
+func feedItem(t *testing.T, keyword string) (platform.Item, error) {
+	t.Helper()
+	items, err := searchUsers(context.Background(), testContext(), keyword)
+	if err != nil {
+		return platform.Item{}, err
+	}
+	if len(items) != 1 {
+		t.Fatalf("items = %d, want 1", len(items))
+	}
+	return items[0], nil
+}
+
 func TestLookupByAccountProfileLink(t *testing.T) {
 	resetState()
 	t.Cleanup(resetState)

@@ -13,6 +13,8 @@ import { platformName } from "./platforms";
 import { PlatformChips } from "./PlatformChips";
 import { ResultGroup } from "./ResultGroup";
 import { SearchBar } from "./SearchBar";
+import { openPage } from "./api";
+import { pageLabels } from "./pageLabels";
 
 type Phase = "idle" | "searching" | "done";
 
@@ -123,6 +125,13 @@ export function App(): React.ReactElement {
   return (
     <main className="mx-auto max-w-5xl space-y-4 p-6">
       <h1 className="text-lg font-semibold">聚合搜索</h1>
+      <div className="flex flex-wrap gap-2">
+        {(["bili-hot", "bili-category", "douyu-hot", "douyu-category", "huya-hot", "huya-category", "twitch-hot", "twitch-category", "youtube-hot", "youtube-category"] as const).map((kind) => (
+          <button key={kind} type="button" onClick={() => void openPage(kind)} className="rounded-full border px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground">
+            {pageLabels[kind]}
+          </button>
+        ))}
+      </div>
       <SearchBar
         keyword={keyword}
         onKeywordChange={setKeyword}

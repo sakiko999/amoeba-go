@@ -143,7 +143,7 @@ func (s *Service) Videos(ctx context.Context, p VideosParams) (VideosResult, err
 	case platform.FetchPage:
 		return VideosResult{Items: nonNilItems(v.Items), HasMore: v.HasMore, Cursor: v.Cursor, Total: v.Total}, nil
 	case platform.FetchResult:
-		return VideosResult{Items: nonNilItems(v.Items), Total: v.Total}, nil
+		return VideosResult{Items: nonNilItems(v.Items), HasMore: v.HasMore, Cursor: v.Cursor, Total: v.Total}, nil
 	default:
 		return VideosResult{}, fmt.Errorf("fetch 返回类型异常(%T)", raw)
 	}

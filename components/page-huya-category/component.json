@@ -1,0 +1,8 @@
+{
+  "id": "huya-category",
+  "kind": "page",
+  "name": "虎牙分区",
+  "version": "0.1.0",
+  "color": "#ff9d2e",
+  "entry": "renderer/index.html"
+}

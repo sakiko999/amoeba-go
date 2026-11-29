@@ -221,7 +221,7 @@ func TestMapAnchorRows(t *testing.T) {
 func TestSearchResponseToleratesRawBuckets(t *testing.T) {
 	raw := platform.RawJSON(`{"response":{
 		"1": {"docs": [{"room_id": 520000, "game_nick": "主播甲", "gameLiveOn": true}]},
-		"3": {"docs": [{"room_id": 777, "game_introduction": "标题A"}]},
+		"3": {"docs": [{"room_id": 777, "game_nick": "主播乙"}]},
 		"1026": [{"title": "相关视频"}, {"title": "相关视频2"}],
 		"1027": "未知形态"
 	}}`)
@@ -232,7 +232,7 @@ func TestSearchResponseToleratesRawBuckets(t *testing.T) {
 	if rows := res.bucket("1"); len(rows) != 1 || strVal(rows[0].GameNick) != "主播甲" {
 		t.Errorf("bucket(1) = %+v", rows)
 	}
-	if rows := res.bucket("3"); len(rows) != 1 || strVal(rows[0].GameIntroduction) != "标题A" {
+	if rows := res.bucket("3"); len(rows) != 1 || strVal(rows[0].GameNick) != "主播乙" {
 		t.Errorf("bucket(3) = %+v", rows)
 	}
 	if rows := res.bucket("1026"); rows != nil {
@@ -243,30 +243,5 @@ func TestSearchResponseToleratesRawBuckets(t *testing.T) {
 	}
 	if rows := res.bucket("404"); rows != nil {
 		t.Errorf("缺失桶应为空: %+v", rows)
-	}
-}
-
-func TestMapSearchRooms(t *testing.T) {
-	res := loadSearch(t, "search_rooms.json")
-	rooms, anchors := res.bucket("3"), res.bucket("1")
-	if len(rooms) != 2 || len(anchors) != 1 {
-		t.Fatalf("rooms/anchors = %d / %d", len(rooms), len(anchors))
-	}
-	first := mapSearchRoom(rooms[0], anchors, 11)
-	if first == nil || first.RoomID == nil || *first.RoomID != "777" {
-		t.Fatalf("room_id 未用主播桶修正: %+v", first)
-	}
-	if first.ID != "huya:777" || first.Title != "标题A" || first.Online == nil || *first.Online != 321 {
-		t.Errorf("first = %+v", first)
-	}
-	if first.Thumbnail == nil || *first.Thumbnail != "https://s.example/a.jpg?x-oss-process=style/w338_h190" {
-		t.Errorf("first thumbnail = %v", first.Thumbnail)
-	}
-	second := mapSearchRoom(rooms[1], anchors, 11)
-	if second == nil || *second.RoomID != "2" || second.Title != "房间B" || *second.Online != 5 {
-		t.Errorf("second = %+v", second)
-	}
-	if second.Author != nil || second.Thumbnail != nil {
-		t.Errorf("second author/thumbnail = %+v / %v", second.Author, second.Thumbnail)
 	}
 }
