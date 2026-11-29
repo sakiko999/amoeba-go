@@ -13,6 +13,8 @@
     "components/page-bili-category",
     "components/page-douyu-hot",
     "components/page-douyu-category",
+    "components/page-douyin-hot",
+    "components/page-douyin-category",
     "components/page-huya-hot",
     "components/page-huya-category",
     "components/page-twitch-hot",

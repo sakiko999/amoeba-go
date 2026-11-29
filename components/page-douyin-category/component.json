@@ -1,0 +1,8 @@
+{
+  "id": "douyin-category",
+  "kind": "page",
+  "name": "抖音分区",
+  "version": "0.1.0",
+  "color": "#161823",
+  "entry": "renderer/index.html"
+}

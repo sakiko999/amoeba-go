@@ -1,0 +1,20 @@
+{
+  "status_code": 0,
+  "data": {
+    "data": [
+      {
+        "web_rid": "6753235366",
+        "room": {
+          "title": "测试直播间",
+          "user_count": 1234,
+          "cover": {
+            "url_list": ["https://p.douyinpic.com/live.jpg"]
+          },
+          "owner": {
+            "nickname": "测试主播"
+          }
+        }
+      }
+    ]
+  }
+}

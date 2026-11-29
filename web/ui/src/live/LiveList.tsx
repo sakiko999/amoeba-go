@@ -1,4 +1,4 @@
-/** 直播列表：同一 tab 换渠道时重置；分页兼容页码 cursor 与单页列表。 */
+/** 直播列表：同一 tab 换渠道时重置；滚动接近底部自动翻页，出错后改为手动重试。 */
 
 import { Button, Skeleton } from "@demo/ui";
 import { Loader2 } from "lucide-react";
@@ -17,7 +17,9 @@ export function LiveList({
   const [cursor, setCursor] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState<"first" | "more" | null>("first");
   const [error, setError] = useState<string | null>(null);
+  const [nearEnd, setNearEnd] = useState(false);
   const generation = useRef(0);
+  const sentinel = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async (next: string | undefined) => {
     const gen = ++generation.current;
@@ -52,6 +54,24 @@ export function LiveList({
     };
   }, [load]);
 
+  useEffect(() => {
+    const node = sentinel.current;
+    if (node === null) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setNearEnd(entry?.isIntersecting ?? false),
+      { rootMargin: "600px 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!nearEnd || cursor === undefined || cursor === "" || loading !== null || error !== null) {
+      return;
+    }
+    void load(cursor);
+  }, [cursor, error, load, loading, nearEnd]);
+
   return (
     <section className="flex flex-col gap-3" aria-label={`${label ?? ""}直播列表`}>
       {loading === "first" ? (
@@ -69,6 +89,7 @@ export function LiveList({
           <LiveCard key={`${item.id}:${item.sourceId ?? ""}`} item={item} namespace={namespace} label={label} />
         ))}
       </div>
+      <div ref={sentinel} className="h-px w-full" aria-hidden="true" />
       {cursor !== undefined && cursor !== "" && (
         <Button
           variant="outline"

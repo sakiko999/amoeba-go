@@ -1,0 +1,8 @@
+{
+  "id": "douyin-hot",
+  "kind": "page",
+  "name": "抖音热门",
+  "version": "0.1.0",
+  "color": "#161823",
+  "entry": "renderer/index.html"
+}
