@@ -55,10 +55,11 @@ export function onPlay(cb: (target: PlayTarget) => void): void {
 export function danmakuStream(target: PlayTarget): DanmakuStream {
   return (onItems) => {
     const chan = bridge().channel<DanmakuItem[]>((batch) => onItems(batch));
+    const kind = target.kind === "video" ? "vod" : target.kind;
     bridge()
       .call(
         "Player.Danmaku",
-        { namespace: target.namespace, url: target.url, kind: target.kind },
+        { namespace: target.namespace, url: target.url, kind },
         chan,
       )
       .catch((err: unknown) => {

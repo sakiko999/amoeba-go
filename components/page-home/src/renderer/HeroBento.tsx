@@ -211,51 +211,43 @@ export function FeatureBento({
       t.id !== "credentials" &&
       t.id !== "profile",
   );
-  const hasSecondary =
-    subKind !== undefined || credKind !== undefined || profileKind !== undefined;
+  const row1Both = searchKind !== undefined && subKind !== undefined;
+  const row2Both = credKind !== undefined && profileKind !== undefined;
 
   if (tools.length === 0) return null;
 
   return (
     <section aria-label="核心工作区" className="space-y-4">
-      <div className="grid gap-4 lg:grid-cols-12">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-12">
         {searchKind !== undefined && (
           <SearchBentoCard
             kind={searchKind}
-            hasSecondary={hasSecondary}
+            className={row1Both ? "lg:col-span-7" : "sm:col-span-2 lg:col-span-12"}
             onOpen={() => onOpen(searchKind.id)}
           />
         )}
-
-        {hasSecondary && (
-          <div
-            className={
-              searchKind !== undefined
-                ? "grid gap-4 sm:grid-cols-2 lg:col-span-5 lg:grid-cols-1"
-                : "grid gap-4 sm:grid-cols-2 lg:col-span-12"
-            }
-          >
-            {subKind !== undefined && (
-              <SubscriptionsBentoCard
-                kind={subKind}
-                subscriptions={subscriptions}
-                onOpen={() => onOpen(subKind.id)}
-              />
-            )}
-            {credKind !== undefined && (
-              <CredentialsBentoCard
-                kind={credKind}
-                credentials={credentials}
-                onOpen={() => onOpen(credKind.id)}
-              />
-            )}
-            {profileKind !== undefined && (
-              <ProfileBentoCard
-                kind={profileKind}
-                onOpen={() => onOpen(profileKind.id)}
-              />
-            )}
-          </div>
+        {subKind !== undefined && (
+          <SubscriptionsBentoCard
+            kind={subKind}
+            subscriptions={subscriptions}
+            className={row1Both ? "lg:col-span-5" : "sm:col-span-2 lg:col-span-12"}
+            onOpen={() => onOpen(subKind.id)}
+          />
+        )}
+        {credKind !== undefined && (
+          <CredentialsBentoCard
+            kind={credKind}
+            credentials={credentials}
+            className={row2Both ? "lg:col-span-7" : "sm:col-span-2 lg:col-span-12"}
+            onOpen={() => onOpen(credKind.id)}
+          />
+        )}
+        {profileKind !== undefined && (
+          <ProfileBentoCard
+            kind={profileKind}
+            className={row2Both ? "lg:col-span-5" : "sm:col-span-2 lg:col-span-12"}
+            onOpen={() => onOpen(profileKind.id)}
+          />
         )}
       </div>
 
@@ -288,18 +280,18 @@ export function FeatureBento({
 
 function SearchBentoCard({
   kind,
-  hasSecondary,
+  className = "",
   onOpen,
 }: {
   kind: PageKind;
-  hasSecondary: boolean;
+  className?: string;
   onOpen: () => void;
 }): ReactElement {
   return (
     <article
       className={
-        "group relative flex min-h-56 flex-col justify-between overflow-hidden rounded-2xl border bg-card p-6 shadow-xs transition-all hover:border-primary/50 hover:shadow-md focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/40 " +
-        (hasSecondary ? "lg:col-span-7" : "lg:col-span-12")
+        "group relative flex flex-col justify-between gap-4 overflow-clip rounded-2xl border bg-card p-5 shadow-xs transition-all hover:border-primary/50 hover:shadow-md focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/40 " +
+        className
       }
     >
       <div
@@ -310,7 +302,7 @@ function SearchBentoCard({
         }}
       />
 
-      <div className="relative space-y-3">
+      <div className="relative space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <Badge variant="secondary" className="gap-1.5 font-normal">
             <Search className="size-3 text-primary" />
@@ -321,8 +313,8 @@ function SearchBentoCard({
           </span>
         </div>
 
-        <div className="space-y-1.5">
-          <h2 className="text-xl font-semibold tracking-tight">
+        <div className="space-y-1">
+          <h2 className="text-lg font-semibold tracking-tight">
             <button
               type="button"
               onClick={onOpen}
@@ -331,13 +323,13 @@ function SearchBentoCard({
               {kind.title}
             </button>
           </h2>
-          <p className="max-w-md text-xs leading-relaxed text-muted-foreground">
+          <p className="max-w-lg text-xs leading-relaxed text-muted-foreground">
             流式聚合检索全网主播、UP 主、频道与播客，实时展示开播状态与直达个人主页。
           </p>
         </div>
       </div>
 
-      <div className="relative mt-6 flex flex-wrap items-center gap-2 pt-2">
+      <div className="relative flex flex-wrap items-center gap-2">
         {SEARCH_PREVIEW_PLATFORMS.map((ns) => (
           <span
             key={ns}
@@ -354,17 +346,24 @@ function SearchBentoCard({
 function SubscriptionsBentoCard({
   kind,
   subscriptions,
+  className = "",
   onOpen,
 }: {
   kind: PageKind;
   subscriptions: SubscribedPreview[] | null;
+  className?: string;
   onOpen: () => void;
 }): ReactElement {
   const total = subscriptions?.length ?? 0;
   const liveList = (subscriptions ?? []).filter((s) => s.liveStatus === "live");
 
   return (
-    <article className="group relative flex flex-col justify-between gap-3 overflow-hidden rounded-2xl border bg-card p-5 shadow-xs transition-all hover:border-primary/45 hover:shadow-sm focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/40">
+    <article
+      className={
+        "group relative flex flex-col justify-between gap-3 overflow-clip rounded-2xl border bg-card p-5 shadow-xs transition-all hover:border-primary/45 hover:shadow-sm focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/40 " +
+        className
+      }
+    >
       <div className="flex items-start justify-between gap-3">
         <span
           className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-border/70"
@@ -426,15 +425,22 @@ function SubscriptionsBentoCard({
 function CredentialsBentoCard({
   kind,
   credentials,
+  className = "",
   onOpen,
 }: {
   kind: PageKind;
   credentials: PlatformCredential[] | null;
+  className?: string;
   onOpen: () => void;
 }): ReactElement {
   const loggedInCount = (credentials ?? []).filter((c) => c.loggedIn).length;
   return (
-    <article className="group relative flex flex-col justify-between gap-3 overflow-hidden rounded-2xl border bg-card p-5 shadow-xs transition-all hover:border-primary/45 hover:shadow-sm focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/40">
+    <article
+      className={
+        "group relative flex flex-col justify-between gap-3 overflow-clip rounded-2xl border bg-card p-5 shadow-xs transition-all hover:border-primary/45 hover:shadow-sm focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/40 " +
+        className
+      }
+    >
       <div className="flex items-start justify-between gap-3">
         <span
           className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-border/70"
@@ -495,13 +501,20 @@ function CredentialsBentoCard({
 
 function ProfileBentoCard({
   kind,
+  className = "",
   onOpen,
 }: {
   kind: PageKind;
+  className?: string;
   onOpen: () => void;
 }): ReactElement {
   return (
-    <article className="group relative flex flex-col justify-between gap-3 overflow-hidden rounded-2xl border bg-card p-5 shadow-xs transition-all hover:border-primary/45 hover:shadow-sm focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/40">
+    <article
+      className={
+        "group relative flex flex-col justify-between gap-3 overflow-clip rounded-2xl border bg-card p-5 shadow-xs transition-all hover:border-primary/45 hover:shadow-sm focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/40 " +
+        className
+      }
+    >
       <div className="flex items-start justify-between gap-3">
         <span
           className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-border/70"

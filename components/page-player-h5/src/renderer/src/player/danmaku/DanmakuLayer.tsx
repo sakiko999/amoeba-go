@@ -146,7 +146,10 @@ export function DanmakuLayer({
       for (const d of batch) (d.timeMs !== undefined ? vod : liveNow).push(d)
       if (vod.length) {
         if (firstBatchRef.current === null) {
-          const minT = Math.min(...vod.map((d) => d.timeMs ?? Infinity))
+          let minT = Infinity
+          for (const d of vod) {
+            if (d.timeMs !== undefined && d.timeMs < minT) minT = d.timeMs
+          }
           if (Number.isFinite(minT)) firstBatchRef.current = minT
         }
         vodPoolRef.current.push(...vod)
@@ -170,8 +173,16 @@ export function DanmakuLayer({
     const spawn = () => {
       if (suspendedRef.current || pausedRef.current) return
       const t = clock.state.currentTime * 1000
-      if (Math.abs(t - lastTRef.current) > SEEK_RESET_MS) {
+      const backwardSeek = t < lastTRef.current - 500
+      const forwardJump = t - lastTRef.current > SEEK_RESET_MS
+      if (backwardSeek || forwardJump) {
         lastTRef.current = t
+        if (!liveRef.current) {
+          spawnedRef.current.clear()
+          pendingRef.current = []
+          activeRef.current = []
+          lanesRef.current.fill(-Infinity)
+        }
         return
       }
       if (t <= lastTRef.current) return
@@ -277,11 +288,15 @@ export function DanmakuLayer({
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.font = `${FONT_SIZE}px ${FONT}`
       ctx.textBaseline = "middle"
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.72)"
+      ctx.lineWidth = 2.5
+      ctx.lineJoin = "round"
       for (const a of still) {
         ctx.fillStyle = a.item.color ?? "#ffffff"
+        const x = a.isStatic ? (w - a.width) / 2 : a.x
         const y = (a.lane + 0.5) * LINE_HEIGHT
-        if (a.isStatic) ctx.fillText(a.item.text, (w - a.width) / 2, y)
-        else ctx.fillText(a.item.text, a.x, y)
+        ctx.strokeText(a.item.text, x, y)
+        ctx.fillText(a.item.text, x, y)
       }
     }
     raf = requestAnimationFrame(draw)

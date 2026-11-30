@@ -26,9 +26,10 @@ func testContext() *platform.ServiceContext {
 	}
 }
 
-// resetState 清包级可变状态(用户缓存/匿名 cookie)。
+// resetState 清包级可变状态(用户缓存/视频流缓存/匿名 cookie)。
 func resetState() {
 	userCache = userCacheState{m: map[string]userHit{}}
+	videoStreamCache.reset()
 	anonCookie = cookieJarState{}
 }
 

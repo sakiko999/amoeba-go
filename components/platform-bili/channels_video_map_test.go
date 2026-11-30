@@ -156,6 +156,37 @@ func TestUserVideoMapping(t *testing.T) {
 	}
 }
 
+func TestUserVideoDurationAndAuthHint(t *testing.T) {
+	_, _, list := newServiceChannel(t, func(req *http.Request) (*http.Response, error) {
+		return jsonResponse(http.StatusOK, `{"code":0,"data":{"list":{"vlist":[
+			{"title":"短片","aid":1,"bvid":"BV1","created":1700000000,"length":"04:12","pic":"http://i1.hdslb.com/a.jpg"},
+			{"title":"长片","aid":2,"bvid":"BV2","created":1700000000,"length":"1:02:03","pic":"//i2.hdslb.com/b.jpg"}
+		]},"page":{"count":2}}}`), nil
+	})
+	page := fetchSource(t, channelByKey(t, list, "bili:user_video"), platform.SourceInfo{"uid": "42", "cookie": "SESSDATA=abc"})
+	if len(page.Items) != 2 {
+		t.Fatalf("items = %d", len(page.Items))
+	}
+	if page.Items[0].Thumbnail == nil || *page.Items[0].Thumbnail != "https://i1.hdslb.com/a.jpg" ||
+		page.Items[1].Thumbnail == nil || *page.Items[1].Thumbnail != "https://i2.hdslb.com/b.jpg" {
+		t.Errorf("pic https normalize = %v / %v", page.Items[0].Thumbnail, page.Items[1].Thumbnail)
+	}
+	if page.Items[0].DurationSec == nil || *page.Items[0].DurationSec != 252 {
+		t.Errorf("04:12 -> DurationSec = %v", page.Items[0].DurationSec)
+	}
+	if page.Items[1].DurationSec == nil || *page.Items[1].DurationSec != 3723 {
+		t.Errorf("1:02:03 -> DurationSec = %v", page.Items[1].DurationSec)
+	}
+
+	_, _, errList := newServiceChannel(t, func(req *http.Request) (*http.Response, error) {
+		return jsonResponse(http.StatusOK, `{"code":-352,"message":"风控校验失败"}`), nil
+	})
+	_, err := channelByKey(t, errList, "bili:user_video").GetSource(platform.SourceInfo{"uid": "42"}).Fetch(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "登录态与密钥") {
+		t.Errorf("-352 应提示登录指引,得到 %v", err)
+	}
+}
+
 func TestPopularNoMore(t *testing.T) {
 	_, _, list := newServiceChannel(t, func(req *http.Request) (*http.Response, error) {
 		return jsonResponse(http.StatusOK, `{"code":0,"data":{"list":[{"title":"x","aid":1}],"no_more":true}}`), nil

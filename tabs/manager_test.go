@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"mygo-host/components/service-player"
+	"mygo-host/components/service-profile"
 )
 
 func TestCanReusePlayerTab(t *testing.T) {
@@ -101,5 +102,36 @@ func TestCreateActivatesExistingKind(t *testing.T) {
 	}
 	if m.active != "search-2" {
 		t.Fatalf("active = %q, want search-2", m.active)
+	}
+}
+
+func TestCanReuseProfileTab(t *testing.T) {
+	biliA := &profile.ProfileTarget{Platform: "bili", UID: "100", RoomID: "1"}
+	douyinA := &profile.ProfileTarget{Platform: "douyin", UID: "secA", RoomID: "1"}
+	douyuA := &profile.ProfileTarget{Platform: "douyu", RoomID: "888"}
+	urlOnly := &profile.ProfileTarget{Platform: "twitch", URL: "https://www.twitch.tv/foo"}
+
+	cases := []struct {
+		name     string
+		existing *profile.ProfileTarget
+		incoming profile.ProfileTarget
+		want     bool
+	}{
+		{"empty tab accepts profile", nil, *biliA, true},
+		{"same platform same uid", biliA, profile.ProfileTarget{Platform: "bili", UID: "100"}, true},
+		{"same platform different uid", biliA, profile.ProfileTarget{Platform: "bili", UID: "200", RoomID: "1"}, false},
+		{"different platform same room", douyinA, profile.ProfileTarget{Platform: "bili", RoomID: "1"}, false},
+		{"same uid across platforms", douyinA, profile.ProfileTarget{Platform: "bili", UID: "secA"}, false},
+		{"same roomId when incoming missing uid", biliA, profile.ProfileTarget{Platform: "bili", RoomID: "1"}, true},
+		{"same platform different roomId", douyuA, profile.ProfileTarget{Platform: "douyu", RoomID: "999"}, false},
+		{"same url fallback", urlOnly, profile.ProfileTarget{Platform: "twitch", URL: "https://www.twitch.tv/foo"}, true},
+		{"different url fallback", urlOnly, profile.ProfileTarget{Platform: "twitch", URL: "https://www.twitch.tv/bar"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := canReuseProfileTab(tc.existing, tc.incoming); got != tc.want {
+				t.Fatalf("canReuseProfileTab() = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

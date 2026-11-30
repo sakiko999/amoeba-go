@@ -29,13 +29,15 @@ func TestPlatformSpec(t *testing.T) {
 			t.Errorf("tags[%d] = %q, want %q", i, spec.Tags[i], tag)
 		}
 	}
-	if len(spec.Ops) != 1 {
-		t.Fatalf("ops = %v, want 仅 search", spec.Ops)
+	if len(spec.Ops) != 3 {
+		t.Fatalf("ops = %v, want channels/fetch/search", spec.Ops)
 	}
-	search, ok := spec.Ops["search"]
-	if !ok {
-		t.Fatal("缺少 search op")
+	for _, opName := range []string{"channels", "fetch", "search"} {
+		if _, ok := spec.Ops[opName]; !ok {
+			t.Fatalf("缺少 %s op", opName)
+		}
 	}
+	search := spec.Ops["search"]
 	if search.Description == "" || search.Invoke == nil {
 		t.Errorf("search op 不完整: %+v", search)
 	}

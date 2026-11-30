@@ -69,3 +69,96 @@ const ssrUsersExpr = `(() => {
   visit(window.__INITIAL_STATE__ || {}, 0);
   return JSON.stringify(out.slice(0, 40));
 })()`
+
+// ssrUserNotesExpr 从 __INITIAL_STATE__.user.notes 读取用户主页首屏笔记列表(上限 60 条，覆盖置顶与首屏水合追加)。
+const ssrUserNotesExpr = `(() => {
+  const un = (v) => (v && typeof v === "object" && "_rawValue" in v) ? v._rawValue : v;
+  const userState = un(window.__INITIAL_STATE__?.user) || {};
+  const rawNotes = un(userState.notes);
+  if (!Array.isArray(rawNotes)) return "[]";
+  const flat = [];
+  for (const entry of rawNotes) {
+    const val = un(entry);
+    if (Array.isArray(val)) flat.push(...val);
+    else if (val && typeof val === "object") flat.push(val);
+  }
+  const out = [];
+  for (const raw of flat) {
+    const item = un(raw);
+    if (!item || typeof item !== "object") continue;
+    const n = un(item.noteCard ?? item.note_card) || item;
+    const noteId = String(un(n.noteId ?? n.note_id ?? n.id ?? item.id ?? "") || "");
+    if (!noteId) continue;
+    const cover = un(n.cover) || {};
+    const user = un(n.user) || {};
+    const interact = un(n.interactInfo ?? n.interact_info) || {};
+    out.push({
+      noteId,
+      displayTitle: String(un(n.displayTitle ?? n.display_title ?? n.title ?? "") || ""),
+      type: String(un(n.type ?? "") || ""),
+      xsecToken: String(un(n.xsecToken ?? n.xsec_token ?? item.xsecToken ?? "") || ""),
+      coverUrl: String(un(cover.urlDefault ?? cover.url_default ?? cover.urlPre ?? cover.url_pre ?? cover.url ?? "") || ""),
+      width: Number(un(cover.width)) || 0,
+      height: Number(un(cover.height)) || 0,
+      likedCount: un(interact.likedCount ?? interact.liked_count) ?? 0,
+      userId: String(un(user.userId ?? user.user_id ?? "") || ""),
+      nickname: String(un(user.nickname ?? user.name ?? "") || ""),
+      avatar: String(un(user.avatar ?? user.image ?? "") || ""),
+    });
+    if (out.length >= 60) break;
+  }
+  return JSON.stringify(out);
+})()`
+
+// ssrNoteDetailExpr 从 __INITIAL_STATE__.note.noteDetailMap 读取当前打开笔记的详情(含全文与全量图集)。
+const ssrNoteDetailExpr = `(() => {
+  const un = (v) => (v && typeof v === "object" && "_rawValue" in v) ? v._rawValue : v;
+  const noteState = un(window.__INITIAL_STATE__?.note) || {};
+  const rawMap = un(noteState.noteDetailMap);
+  if (!rawMap || typeof rawMap !== "object") return "null";
+  const pathId = (location.pathname.split("/").pop() || "").trim();
+  const entry = un(rawMap[pathId] ?? Object.values(rawMap)[0]);
+  const note = un(entry?.note ?? entry?.noteCard ?? entry);
+  if (!note || typeof note !== "object") return "null";
+  const noteId = String(un(note.noteId ?? note.note_id ?? pathId) || "");
+  if (!noteId) return "null";
+  const imgsRaw = un(note.imageList ?? note.image_list);
+  const images = [];
+  if (Array.isArray(imgsRaw)) {
+    for (const img of imgsRaw) {
+      const o = un(img) || {};
+      const url = String(un(o.urlDefault ?? o.url_default ?? o.urlPre ?? o.url_pre ?? o.url) || "");
+      if (!url) continue;
+      const stream = un(o.stream) || {};
+      const h264 = un(stream.h264);
+      const liveVideo = Array.isArray(h264) && h264[0] ? String(un(h264[0].masterUrl ?? h264[0].master_url) || "") : "";
+      images.push({
+        url,
+        width: Number(un(o.width)) || 0,
+        height: Number(un(o.height)) || 0,
+        liveVideo,
+      });
+    }
+  }
+  const videoStream = un(note.video?.media?.stream?.h264);
+  const videoUrl = Array.isArray(videoStream) && videoStream[0]
+    ? String(un(videoStream[0].masterUrl ?? videoStream[0].master_url) || "")
+    : "";
+  const user = un(note.user) || {};
+  const interact = un(note.interactInfo ?? note.interact_info) || {};
+  return JSON.stringify({
+    noteId,
+    title: String(un(note.title ?? note.displayTitle ?? note.display_title) || ""),
+    desc: String(un(note.desc) || ""),
+    type: String(un(note.type) || ""),
+    time: Number(un(note.time)) || 0,
+    images,
+    videoUrl,
+    likedCount: un(interact.likedCount ?? interact.liked_count) ?? 0,
+    commentCount: un(interact.commentCount ?? interact.comment_count) ?? 0,
+    shareCount: un(interact.shareCount ?? interact.share_count) ?? 0,
+    userId: String(un(user.userId ?? user.user_id) || ""),
+    nickname: String(un(user.nickname ?? user.name) || ""),
+    avatar: String(un(user.avatar ?? user.image) || ""),
+  });
+})()`

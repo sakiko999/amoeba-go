@@ -318,13 +318,12 @@ func (m *Manager) Target(instanceID string) (player.H5Target, bool) {
 	return *e.h5Target, true
 }
 
-// OpenProfile 打开(或复用)个人主页页面 tab。复用语义与 player-h5 一致:
-// 首次目标随创建写入,页面挂载后经 Profile.Target 主动来取;换目标时广播
-// 事件(页面按 instanceId 过滤),不堆一堆主页 tab。
+// OpenProfile 打开(或复用)个人主页页面 tab。同一创作者或空主页 tab 复用；
+// 不同创作者各开一个独立 tab（避免从直播/搜索切看多个作者时互相覆盖）。
 func (m *Manager) OpenProfile(title string, target profile.ProfileTarget) error {
 	for _, id := range m.order {
 		e := m.entries[id]
-		if e.kind != "profile" {
+		if e.kind != "profile" || !canReuseProfileTab(e.profile, target) {
 			continue
 		}
 		target.InstanceID = id
@@ -344,6 +343,27 @@ func (m *Manager) OpenProfile(title string, target profile.ProfileTarget) error 
 	target.InstanceID = e.instanceID
 	e.profile = &target
 	return nil
+}
+
+// canReuseProfileTab 决定新个人主页目标能否复用已有 tab：空 tab 可复用；
+// 同一平台且同一创作者身份（优先 UID，其次 RoomID，再次 URL）才复用。
+func canReuseProfileTab(existing *profile.ProfileTarget, incoming profile.ProfileTarget) bool {
+	if existing == nil {
+		return true
+	}
+	if existing.Platform != incoming.Platform {
+		return false
+	}
+	if existing.UID != "" && incoming.UID != "" {
+		return existing.UID == incoming.UID
+	}
+	if existing.RoomID != "" && incoming.RoomID != "" {
+		return existing.RoomID == incoming.RoomID
+	}
+	if existing.URL != "" && incoming.URL != "" {
+		return existing.URL == incoming.URL
+	}
+	return false
 }
 
 // ProfileTarget 取个人主页 tab 的目标（页面挂载时调用；新建菜单直接打开的没有目标）。

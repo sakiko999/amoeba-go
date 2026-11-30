@@ -43,14 +43,18 @@ func TestPlaybackRoutes(t *testing.T) {
 			}
 		})
 	}
+	if id, kind, ok := platform.MatchRoute(pb.Routes, "https://www.douyin.com/video/7345678901234567890?from=profile"); !ok ||
+		kind != "video" || id != "7345678901234567890" {
+		t.Errorf("video route = %q/%q/%v", id, kind, ok)
+	}
 }
 
 func TestPlaybackDeclaration(t *testing.T) {
 	pb := newPlayback(testContext())
-	if pb.Platform != "douyin" || len(pb.Routes) != 1 {
+	if pb.Platform != "douyin" || len(pb.Routes) != 2 {
 		t.Errorf("playback = %+v", pb)
 	}
-	if pb.ResolveLivePlay == nil || pb.ResolveVideoPlay != nil || pb.GetDanmaku == nil {
+	if pb.ResolveLivePlay == nil || pb.ResolveVideoPlay == nil || pb.GetDanmaku == nil {
 		t.Errorf("能力面不完整: %+v", pb)
 	}
 }

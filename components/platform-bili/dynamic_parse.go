@@ -11,20 +11,20 @@ import (
 )
 
 type dynLike struct {
-	Count *float64 `json:"count"`
+	Count any `json:"count"`
 }
 
 type dynModuleAuthor struct {
-	Mid   *float64 `json:"mid"`
-	Name  *string  `json:"name"`
-	Face  *string  `json:"face"`
-	PubTs *float64 `json:"pub_ts"`
+	Mid   any     `json:"mid"`
+	Name  *string `json:"name"`
+	Face  *string `json:"face"`
+	PubTs any     `json:"pub_ts"`
 }
 
 type dynOpusPic struct {
-	URL    *string  `json:"url"`
-	Width  *float64 `json:"width"`
-	Height *float64 `json:"height"`
+	URL    *string `json:"url"`
+	Width  any     `json:"width"`
+	Height any     `json:"height"`
 }
 
 type dynOpus struct {
@@ -106,11 +106,11 @@ func parseDynModule(d *dynModule) parsedDyn {
 				continue
 			}
 			img := platform.SocialImage{URL: toHTTPS(*p.URL)}
-			if jnumPtr(p.Width) != 0 {
-				img.Width = platform.Int(jintPtr(p.Width))
+			if w, ok := platform.JSNumber(p.Width); ok && w > 0 {
+				img.Width = platform.Int(int(w))
 			}
-			if jnumPtr(p.Height) != 0 {
-				img.Height = platform.Int(jintPtr(p.Height))
+			if h, ok := platform.JSNumber(p.Height); ok && h > 0 {
+				img.Height = platform.Int(int(h))
 			}
 			parsed.images = append(parsed.images, img)
 		}
@@ -146,11 +146,15 @@ func dynLikeCount(d *dynModule) int {
 	if d == nil {
 		return 0
 	}
-	if d.ModuleInteraction != nil && d.ModuleInteraction.Like != nil && d.ModuleInteraction.Like.Count != nil {
-		return int(*d.ModuleInteraction.Like.Count)
+	if d.ModuleInteraction != nil && d.ModuleInteraction.Like != nil {
+		if n, ok := platform.JSNumber(d.ModuleInteraction.Like.Count); ok {
+			return int(n)
+		}
 	}
-	if d.ModuleStat != nil && d.ModuleStat.Like != nil && d.ModuleStat.Like.Count != nil {
-		return int(*d.ModuleStat.Like.Count)
+	if d.ModuleStat != nil && d.ModuleStat.Like != nil {
+		if n, ok := platform.JSNumber(d.ModuleStat.Like.Count); ok {
+			return int(n)
+		}
 	}
 	return 0
 }
@@ -188,12 +192,16 @@ func parseDynItem(it *dynItem) parsedDyn {
 	return parsed
 }
 
-// toHTTPS http:// → https://（其余原样）。
+// toHTTPS http:// 与 // 开头统一归一为 https://（其余原样）。
 func toHTTPS(u string) string {
-	if strings.HasPrefix(u, "http://") {
+	switch {
+	case strings.HasPrefix(u, "//"):
+		return "https:" + u
+	case strings.HasPrefix(u, "http://"):
 		return "https://" + u[7:]
+	default:
+		return u
 	}
-	return u
 }
 
 // jsSlice JS String.slice(0, n) 语义（按 UTF-16 code unit 计数）。

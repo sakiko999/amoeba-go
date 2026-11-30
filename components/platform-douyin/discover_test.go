@@ -17,6 +17,7 @@ func TestChannelsDeclaration(t *testing.T) {
 		{"live:douyin:category", "抖音分区直播", string(platform.KindLive)},
 		{"live:douyin:categories", "抖音分区列表", string(platform.KindCategory)},
 		{"live:douyin", "抖音直播房间", string(platform.KindLive)},
+		{"douyin:user_video", "抖音个人投稿", string(platform.KindVideo)},
 	}
 	if len(list) != len(want) {
 		t.Fatalf("channels = %d, want %d", len(list), len(want))
@@ -59,6 +60,10 @@ func TestFetchLiveRooms(t *testing.T) {
 	}
 	if items[0].Online == nil || *items[0].Online != 1234 || items[0].RoomID == nil || *items[0].RoomID != "6753235366" {
 		t.Errorf("item live fields = %+v", items[0])
+	}
+	if items[0].Author == nil || items[0].Author.Handle == nil || *items[0].Author.Handle != "MS4wLjABAAAAtest" ||
+		items[0].Author.Avatar == nil || *items[0].Author.Avatar != "https://p.douyinpic.com/avatar.jpg" {
+		t.Errorf("author = %+v", items[0].Author)
 	}
 }
 

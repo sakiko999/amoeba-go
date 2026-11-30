@@ -66,18 +66,19 @@ func userToItem(hit xhsUserHit, fetchedAt int64) platform.Item {
 	if id == "" {
 		id = hit.Nickname
 	}
+	avatar := toHTTPS(hit.Avatar)
 	return platform.Item{
 		ID:        "xu-" + id,
 		SourceID:  sourceID,
 		Kind:      platform.KindVideo,
 		Title:     hit.Nickname,
 		URL:       platform.Str(xhsBase + "/user/profile/" + hit.UserID),
-		Thumbnail: platform.StrOmit(hit.Avatar),
+		Thumbnail: platform.StrOmit(avatar),
 		Summary:   summaryOf(hit),
 		FetchedAt: fetchedAt,
 		Author: &platform.Author{
 			Name:   hit.Nickname,
-			Avatar: platform.StrOmit(hit.Avatar),
+			Avatar: platform.StrOmit(avatar),
 			Handle: platform.StrOmit(hit.UserID),
 		},
 	}

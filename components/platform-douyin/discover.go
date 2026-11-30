@@ -138,7 +138,11 @@ func liveRoomItems(rows []map[string]any, sourceID string, fetchedAt int64) []pl
 			RoomID:     platform.Str(webRID),
 			LiveStatus: liveStatusPtr(platform.LiveStatusLive),
 			Online:     liveRoomOnline(room),
-			Author:     &platform.Author{Name: strings.TrimSpace(platform.JSString(owner["nickname"]))},
+			Author: &platform.Author{
+				Name:   strings.TrimSpace(platform.JSString(owner["nickname"])),
+				Avatar: platform.StrOmit(firstURL(owner["avatar_thumb"])),
+				Handle: platform.StrOmit(strings.TrimSpace(platform.JSString(owner["sec_uid"]))),
+			},
 			Thumbnail:  platform.StrOmit(firstURL(room["cover"])),
 		}
 		items = append(items, item)

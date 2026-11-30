@@ -7,6 +7,8 @@ package bili
 import (
 	"context"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"mygo-host/platform"
 )
@@ -39,6 +41,9 @@ func userVideoChannel(c *client) platform.DataChannel {
 				Buvid:   true,
 			})
 			if err != nil {
+				if strings.Contains(err.Error(), "bilibili API -352") || strings.Contains(err.Error(), "bilibili API -401") {
+					return platform.PageItems{}, fmt.Errorf("B站个人投稿被风控或未登录（%w）：请到「登录态与密钥」页扫码登录 B站；dev 模式需加 -anon=false", err)
+				}
 				return platform.PageItems{}, err
 			}
 			var resp struct {
@@ -70,14 +75,18 @@ func userVideoChannel(c *client) platform.DataChannel {
 				in := videoInput(v)
 				in.Desc = deref(v.Description)
 				in.Pubdate = int64(jnumPtr(v.Created))
-				// 该接口不返回时长；充电专属只体现在 is_charging_arc。
+				// 不填 Duration（保持既有映射契约）；若返回了 length 文本（MM:SS），写入 DurationSec 供页面展示。
 				in.Duration = nil
 				in.Charging = v.IsChargingArc
 				in.Owner = ""
 				if v.Author != nil && *v.Author != "" {
 					in.Owner = *v.Author
 				}
-				items = append(items, ugc("bili:user_video", t, in))
+				item := ugc("bili:user_video", t, in)
+				if v.Length != nil {
+					item.DurationSec = parseDurationText(*v.Length)
+				}
+				items = append(items, item)
 			}
 			pageItems := platform.PageItems{Items: items}
 			if count != nil {
@@ -89,4 +98,28 @@ func userVideoChannel(c *client) platform.DataChannel {
 			return pageItems, nil
 		},
 	})
+}
+
+// parseDurationText 解析 B站 space 投稿的 "MM:SS" / "HH:MM:SS" 时长字符串为秒数。
+func parseDurationText(raw string) *int {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ":")
+	if len(parts) < 2 || len(parts) > 3 {
+		return nil
+	}
+	var total int
+	for _, p := range parts {
+		n, err := strconv.Atoi(strings.TrimSpace(p))
+		if err != nil || n < 0 {
+			return nil
+		}
+		total = total*60 + n
+	}
+	if total <= 0 {
+		return nil
+	}
+	return platform.Int(total)
 }

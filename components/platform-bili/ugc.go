@@ -50,8 +50,9 @@ func ugc(sourceID string, t int64, v ugcInput) platform.Item {
 		item.Summary = platform.Str(v.Desc)
 	}
 	if v.Pic != "" {
-		item.Thumbnail = platform.Str(v.Pic)
-		item.Poster = platform.Str(v.Pic)
+		pic := toHTTPS(v.Pic)
+		item.Thumbnail = platform.Str(pic)
+		item.Poster = platform.Str(pic)
 	}
 	if v.Owner != "" {
 		item.Author = &platform.Author{Name: v.Owner}

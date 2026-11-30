@@ -33,6 +33,7 @@ type videoRaw struct {
 	Param         *float64    `json:"param"`
 	Bvid          *string     `json:"bvid"`
 	Duration      *float64    `json:"duration"`
+	Length        *string     `json:"length"`
 	Rights        *biliRights `json:"rights"`
 	Owner         *ownerJSON  `json:"owner"`
 	Upper         *ownerJSON  `json:"upper"`

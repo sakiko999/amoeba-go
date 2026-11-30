@@ -1,6 +1,6 @@
-/** 视频与回看分区：首次加载显示原生进度条与骨架，支持分页加载与失败重试。 */
+/** 视频与回看分区：首次加载显示原生进度条与骨架，支持触底自动翻页与失败重试。 */
 
-import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import type { ReactElement } from "react";
 import {
   Button,
   CardGridSkeleton,
@@ -12,56 +12,36 @@ import {
 } from "@demo/ui";
 import { Film, Loader2 } from "lucide-react";
 import { videos, type ProfileVideo } from "./host";
+import { usePaginatedFeed } from "./usePaginatedFeed";
 
 interface VideoSectionProps {
+  platform: string;
   platformName: string;
   accentColor: string;
   onPlay: (url: string | undefined, title: string, kind: "live" | "video") => void;
 }
 
+function sectionTitleOf(platform: string): string {
+  if (platform === "bili" || platform === "douyin") return "个人投稿";
+  if (platform === "douyu" || platform === "twitch") return "直播回看";
+  return "视频 / 回看";
+}
+
 export function VideoSection({
+  platform,
   platformName,
   accentColor,
   onPlay,
 }: VideoSectionProps): ReactElement {
-  const [items, setItems] = useState<ProfileVideo[]>([]);
-  const [cursor, setCursor] = useState<string | undefined>(undefined);
-  const [hasMore, setHasMore] = useState(false);
-  const [loading, setLoading] = useState<"first" | "more" | null>("first");
-  const [error, setError] = useState<string | null>(null);
-  const generation = useRef(0);
-
-  const load = useCallback(async (next: string | undefined) => {
-    const gen = ++generation.current;
-    setLoading(next === undefined ? "first" : "more");
-    setError(null);
-    try {
-      const res = await videos(next);
-      if (gen !== generation.current) return;
-      setItems((prev) => (next === undefined ? res.items : [...prev, ...res.items]));
-      setCursor(res.cursor);
-      setHasMore(res.hasMore === true || (res.cursor !== undefined && res.cursor !== ""));
-    } catch (err: unknown) {
-      if (gen !== generation.current) return;
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      if (gen === generation.current) setLoading(null);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load(undefined);
-    return () => {
-      generation.current += 1;
-    };
-  }, [load]);
+  const { items, hasMore, loading, error, sentinel, loadMore, retry } =
+    usePaginatedFeed(videos);
 
   return (
-    <section className="flex flex-col gap-4" aria-label="视频与回看">
+    <section className="flex flex-col gap-4" aria-label={sectionTitleOf(platform)}>
       <SectionHeader
         eyebrow="Videos & Replays"
         icon={<Film className="size-4" />}
-        title="视频 / 回看"
+        title={sectionTitleOf(platform)}
         count={items.length > 0 ? `${items.length} 条` : undefined}
         meta={
           loading === "first" ? (
@@ -71,19 +51,12 @@ export function VideoSection({
       />
 
       {error !== null && (
-        <ErrorBanner
-          title="视频列表加载失败"
-          message={error}
-          onRetry={() => void load(undefined)}
-        />
+        <ErrorBanner title="视频列表加载失败" message={error} onRetry={retry} />
       )}
 
       {error === null && loading === "first" && items.length === 0 && (
         <div className="space-y-4">
-          <ProgressBar
-            label="正在加载视频与回看"
-            accentColor={accentColor}
-          />
+          <ProgressBar label="正在加载视频与回看" accentColor={accentColor} />
           <CardGridSkeleton count={6} columns={3} itemHeightClass="h-44" />
         </div>
       )}
@@ -110,6 +83,8 @@ export function VideoSection({
         </div>
       )}
 
+      <div ref={sentinel} className="h-px w-full" aria-hidden="true" />
+
       {hasMore && (
         <div className="flex justify-center pt-1">
           <Button
@@ -117,7 +92,7 @@ export function VideoSection({
             size="sm"
             className="min-w-28"
             disabled={loading !== null}
-            onClick={() => void load(cursor)}
+            onClick={loadMore}
           >
             {loading === "more" ? (
               <>
@@ -158,7 +133,7 @@ function VideoCard({
         src={video.thumbnail}
         fallbackText={platformName}
         accentColor={accentColor}
-        durationSec={video.durationSec}
+        durationSec={video.durationSec ?? video.duration}
         showPlayOverlay={canPlay}
         className="w-full rounded-none border-b border-border/50 ring-0"
       />

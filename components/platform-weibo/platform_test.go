@@ -34,11 +34,13 @@ func TestSpecSurface(t *testing.T) {
 	if len(spec.Tags) != 2 || spec.Tags[0] != "platform.data" || spec.Tags[1] != "search.entity" {
 		t.Errorf("tags = %v, want platform.data + search.entity", spec.Tags)
 	}
-	if len(spec.Ops) != 1 {
-		t.Fatalf("ops = %d 项, want 仅 search", len(spec.Ops))
+	if len(spec.Ops) != 3 {
+		t.Fatalf("ops = %d 项, want channels/fetch/search", len(spec.Ops))
 	}
-	if _, ok := spec.Ops["search"]; !ok {
-		t.Fatal("缺少 search op")
+	for _, opName := range []string{"channels", "fetch", "search"} {
+		if _, ok := spec.Ops[opName]; !ok {
+			t.Fatalf("缺少 %s op", opName)
+		}
 	}
 }
 

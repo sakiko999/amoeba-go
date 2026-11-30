@@ -194,6 +194,21 @@ func TestFeedOpsPlayRoute(t *testing.T) {
 	if _, err := callOps(t, ops, "play", `{"url":"https://other/x"}`); err == nil {
 		t.Error("expected route error")
 	}
+
+	// video kind 应归一为 vod 传给 GetDanmaku
+	var gotKind string
+	pb.GetDanmaku = func(id string, opts DanmakuInfo) DanmakuStream {
+		gotKind = opts.Kind
+		return func(func([]DanmakuItem)) func() { return func() {} }
+	}
+	opsWithDm := FeedOps(FeedSpec{Channels: []DataChannel{&fakeChannel{key: "fake"}}, Playback: pb})
+	dmRes, err := callOps(t, opsWithDm, "danmaku", `{"url":"https://fake/v/abc","kind":"video"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotKind != "vod" || dmRes.(DanmakuOpResult).Kind != "vod" {
+		t.Errorf("gotKind=%q result.Kind=%q, want vod", gotKind, dmRes.(DanmakuOpResult).Kind)
+	}
 }
 
 func compileRoute(t *testing.T, pattern string) *regexp.Regexp {

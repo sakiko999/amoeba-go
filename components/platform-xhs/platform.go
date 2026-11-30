@@ -1,7 +1,5 @@
-// xhs 数据平台:仅聚合搜索 scope=entity(搜用户)。关键词搜索必须走浏览器:
-// 搜索接口需要页面签名,无浏览器时没有可用降级路径(签名库不在本分支)。
-// 扫码登录见 login.go(login.Flow);搜索未登录仍报 ErrBrowserLoginRequired。
-// 只注册 search op,不声明订阅渠道与播放。
+// xhs 数据平台:聚合搜索 scope=entity(搜用户)与用户笔记渠道 xhs:user_notes(Social),
+// 两者均走桌面浏览器被动采集 / SSR,未登录报 ErrBrowserLoginRequired。
 
 package xhs
 
@@ -18,6 +16,9 @@ func New(sc *platform.ServiceContext) platform.Spec {
 		Namespace: "xhs",
 		Label:     label,
 		Tags:      append([]string{tag}, platform.SearchTags(platform.SearchEntity)...),
-		Ops:       searchOps(sc),
+		Ops: platform.MergeOps(
+			platform.FeedOps(platform.FeedSpec{Channels: channels(sc)}),
+			searchOps(sc),
+		),
 	}
 }

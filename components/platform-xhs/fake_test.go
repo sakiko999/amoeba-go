@@ -55,7 +55,9 @@ type fakePage struct {
 	domLogged  bool
 	cookies    map[string]string
 	cookieErr  error
-	state      any // SSR 投影原始返回值
+	state       any // SSR 投影原始返回值
+	noteState   any // 用户笔记 SSR 投影原始返回值
+	detailState any // 单篇笔记详情 SSR 投影原始返回值
 	clickErr   error
 	evalErrs   map[string]error
 
@@ -107,6 +109,10 @@ func (p *fakePage) Evaluate(ctx context.Context, expression string) (any, error)
 		return p.domLogged, nil
 	case ssrUsersExpr:
 		return p.state, nil
+	case ssrUserNotesExpr:
+		return p.noteState, nil
+	case ssrNoteDetailExpr:
+		return p.detailState, nil
 	case clickUserTabExpr:
 		p.clicked = true
 		return true, p.clickErr
@@ -157,6 +163,10 @@ func expressionLabel(expression string) string {
 		return "LoginDOM"
 	case ssrUsersExpr:
 		return "State"
+	case ssrUserNotesExpr:
+		return "NoteState"
+	case ssrNoteDetailExpr:
+		return "NoteDetailState"
 	case clickUserTabExpr:
 		return "Click"
 	}

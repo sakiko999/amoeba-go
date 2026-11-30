@@ -267,10 +267,24 @@ func liveRowsFromList(list []any, sourceID string, t int64) []platform.Item {
 			Online:     platform.Int(jint(row["online"])),
 		}
 		if cover != "" {
-			item.Thumbnail = platform.Str(cover)
+			item.Thumbnail = platform.Str(toHTTPS(cover))
 		}
+		var uname, uid, face string
 		if platform.JSTruthy(row["uname"]) {
-			item.Author = &platform.Author{Name: platform.JSString(row["uname"])}
+			uname = platform.JSString(row["uname"])
+		}
+		if platform.JSTruthy(row["uid"]) {
+			uid = platform.JSString(row["uid"])
+		}
+		if platform.JSTruthy(row["face"]) {
+			face = toHTTPS(platform.JSString(row["face"]))
+		}
+		if uname != "" || uid != "" || face != "" {
+			item.Author = &platform.Author{
+				Name:   uname,
+				Handle: platform.StrOmit(uid),
+				Avatar: platform.StrOmit(face),
+			}
 		}
 		items = append(items, item)
 	}

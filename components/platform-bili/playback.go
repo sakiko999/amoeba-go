@@ -50,13 +50,9 @@ func extractByRe(re *regexp.Regexp) func(string) (string, bool) {
 	}
 }
 
-// getDanmaku kind 缺省 = vod(TS: opts?.kind === "vod" ? vod : live,playback 层已填缺省)。
+// getDanmaku kind 缺省或 "video"/"vod" 均走 VOD(其他情况如 "live" 走直播 WS)。
 func (c *client) getDanmaku(id string, opts platform.DanmakuInfo) platform.DanmakuStream {
-	kind := opts.Kind
-	if kind == "" {
-		kind = "vod"
-	}
-	if kind == "vod" {
+	if opts.Kind == "" || opts.Kind == "vod" || opts.Kind == "video" {
 		return c.vodDanmakuStream(id, opts.Cookie)
 	}
 	return platform.SharedDanmaku("bili", id, "live", c.liveDanmakuStream(id, opts.Cookie))

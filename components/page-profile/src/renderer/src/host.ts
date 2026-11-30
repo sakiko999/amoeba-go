@@ -4,19 +4,23 @@
  * 页面挂载后主动来取；同 tab 复用的后续目标经 "profile.open" 事件推送。
  */
 
+export type ProfileSectionKind = "live" | "video" | "social";
+
 /** 宿主主页目标（字段与 Go ProfileTarget 对齐）。 */
 export interface ProfileTarget {
   instanceId: string;
-  /** 网关 namespace（bili / douyu / huya / twitch / youtube） */
+  /** 网关 namespace（bili / douyin / douyu / huya / twitch / youtube / weibo / xhs） */
   platform: string;
   name: string;
   avatar?: string;
   /** 直播间 ID；twitch 为频道 login */
   roomId?: string;
-  /** bili uid / youtube channelId */
+  /** bili uid / douyin sec_uid / youtube channelId / weibo·xhs uid */
   uid?: string;
   /** 直播间外链（Player.Play 的 url） */
   url?: string;
+  /** 该平台在个人主页支持的板块（live / video / social） */
+  sections?: ProfileSectionKind[];
   /** 进入时搜索现场快照：直播间卡片直接渲染 */
   liveTitle?: string;
   liveStatus?: "live" | "offline" | "unknown" | "";
@@ -34,10 +38,43 @@ export interface ProfileVideo {
   author?: { name: string; avatar?: string };
   liveStatus?: string;
   durationSec?: number;
+  duration?: number;
+}
+
+export interface ProfileSocialImage {
+  url: string;
+  width?: number;
+  height?: number;
+  liveVideo?: string;
+}
+
+/** 社交动态/图文笔记条目（platform.Item Social 子集）。 */
+export interface ProfileSocialItem {
+  id: string;
+  title: string;
+  url?: string;
+  content?: string;
+  thumbnail?: string;
+  publishedAt?: number;
+  author?: { name: string; avatar?: string; handle?: string };
+  images?: ProfileSocialImage[];
+  likes?: number;
+  reposts?: number;
+  replies?: number;
+  hasVideo?: boolean;
+  video?: string;
+  xsecToken?: string;
 }
 
 export interface VideosResult {
   items: ProfileVideo[];
+  hasMore?: boolean;
+  cursor?: string;
+  total?: number;
+}
+
+export interface SocialResult {
+  items: ProfileSocialItem[];
   hasMore?: boolean;
   cursor?: string;
   total?: number;
@@ -80,6 +117,24 @@ export async function videos(cursor?: string): Promise<VideosResult> {
     cursor,
   });
   return raw as VideosResult;
+}
+
+/** 社交动态/图文笔记分页列表；cursor 为空取首页，后续页用上一页返回的 cursor。 */
+export async function social(cursor?: string): Promise<SocialResult> {
+  const raw = await bridge().call("Profile.Social", {
+    instanceId: instanceId(),
+    cursor,
+  });
+  return raw as SocialResult;
+}
+
+/** 补全单条社交动态/笔记详情（小红书全文与全图集、微博长文展开）。 */
+export async function socialDetail(item: ProfileSocialItem): Promise<ProfileSocialItem> {
+  const raw = await bridge().call("Profile.SocialDetail", {
+    instanceId: instanceId(),
+    item,
+  });
+  return raw as ProfileSocialItem;
 }
 
 /** 播放一路直播/视频（宿主解析平台流并交给 player-h5）。 */

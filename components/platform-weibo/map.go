@@ -21,18 +21,19 @@ func userSearchItems(hits []weiboUserHit, fetchedAt int64) []platform.Item {
 }
 
 func userSearchItem(hit weiboUserHit, fetchedAt int64) platform.Item {
+	avatar := toHTTPS(hit.Avatar)
 	return platform.Item{
 		ID:        "wbu-" + hit.UID,
 		SourceID:  "weibo:user:search",
 		Kind:      platform.KindVideo,
 		Title:     hit.ScreenName,
 		URL:       platform.Str("https://weibo.com/u/" + hit.UID),
-		Thumbnail: platform.StrOmit(hit.Avatar),
+		Thumbnail: platform.StrOmit(avatar),
 		Summary:   summaryOf(hit),
 		FetchedAt: fetchedAt,
 		Author: &platform.Author{
 			Name:   hit.ScreenName,
-			Avatar: platform.StrOmit(hit.Avatar),
+			Avatar: platform.StrOmit(avatar),
 			Handle: platform.StrOmit(hit.UID),
 		},
 	}

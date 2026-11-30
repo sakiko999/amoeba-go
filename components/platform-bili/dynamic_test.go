@@ -14,7 +14,7 @@ import (
 
 const dynPageJSON = `{"code":0,"data":{"items":[
 	{"id_str":"1001","type":"DYNAMIC_TYPE_DRAW","modules":{
-		"module_author":{"mid":42,"name":"UP","face":"https://i0.hdslb.com/f.jpg","pub_ts":1700000000},
+		"module_author":{"mid":"42","name":"UP","face":"http://i0.hdslb.com/f.jpg","pub_ts":"1700000000"},
 		"module_dynamic":{"desc":{"text":"正文"},"major":{"type":"MAJOR_TYPE_OPUS","opus":{
 			"summary":{"text":"  摘要  "},"pics":[{"url":"http://i0.hdslb.com/p.jpg","width":100,"height":200}],
 			"jump_url":"https://www.bilibili.com/opus/123"}}},

@@ -47,6 +47,7 @@ type Opener interface {
 type Service struct {
 	opener Opener
 	gw     platform.OpCaller
+	proxy  *mediaProxy
 }
 
 // NewService 返回页面绑定用的 Service 与参与拓扑激活的组件包装。
@@ -55,7 +56,7 @@ func NewService(opener Opener) (*Service, platform.Service, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	s := &Service{opener: opener}
+	s := &Service{opener: opener, proxy: newMediaProxy()}
 	return s, &component{s: s, m: m}, nil
 }
 
@@ -132,7 +133,7 @@ func (s *Service) Resolve(ctx context.Context, p PlayParams) (H5Target, error) {
 		Kind:      p.Kind,
 		Namespace: p.Namespace,
 		URL:       p.URL,
-		Streams:   result.Streams,
+		Streams:   s.proxy.wrapStreams(result.Streams),
 	}, nil
 }
 

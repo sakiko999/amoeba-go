@@ -11,7 +11,13 @@ import (
 )
 
 func channels(sc *platform.ServiceContext) []platform.DataChannel {
-	return []platform.DataChannel{hotChannel(sc), categoryChannel(sc), categoriesChannel(sc), liveChannel(sc)}
+	return []platform.DataChannel{
+		hotChannel(sc),
+		categoryChannel(sc),
+		categoriesChannel(sc),
+		liveChannel(sc),
+		userVideoChannel(sc),
+	}
 }
 
 func hotChannel(sc *platform.ServiceContext) platform.DataChannel {

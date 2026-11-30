@@ -14,6 +14,10 @@ import {
   LiveStatusBadge,
   MediaCover,
   PageShell,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
 } from "@demo/ui";
 import { Check, Play, Plus, Radio, Search, UserRound, Users } from "lucide-react";
 import { PlatformIcon } from "platform-icons";
@@ -27,11 +31,33 @@ import {
   subscribeTarget,
   target,
   unsubscribe,
+  type ProfileSectionKind,
   type ProfileTarget,
   type SubscribedEntity,
 } from "./host";
 import { platformColor, platformName } from "./platforms";
+import { SocialSection } from "./SocialSection";
 import { VideoSection } from "./VideoSection";
+
+function resolveSections(t: ProfileTarget): ProfileSectionKind[] {
+  if (t.sections !== undefined && t.sections.length > 0) return t.sections;
+  switch (t.platform) {
+    case "bili":
+      return ["live", "video", "social"];
+    case "douyin":
+    case "douyu":
+    case "twitch":
+    case "youtube":
+      return ["live", "video"];
+    case "huya":
+      return ["live"];
+    case "weibo":
+    case "xhs":
+      return ["social"];
+    default:
+      return ["live", "video"];
+  }
+}
 
 export function App(): ReactElement {
   const [current, setCurrent] = useState<ProfileTarget | null>(null);
@@ -128,6 +154,15 @@ function ProfileView({ target }: { target: ProfileTarget }): ReactElement {
 
   const name = platformName(target.platform);
   const color = platformColor(target.platform);
+  const sections = resolveSections(target);
+  const supportsLive = sections.includes("live");
+  const supportsVideo = sections.includes("video");
+  const supportsSocial = sections.includes("social");
+  const hasLiveCard =
+    supportsLive &&
+    ((target.roomId !== undefined && target.roomId !== "") ||
+      target.liveStatus === "live" ||
+      target.liveStatus === "offline");
 
   return (
     <PageShell accentColor={color} innerClassName="gap-7 pb-10">
@@ -139,11 +174,55 @@ function ProfileView({ target }: { target: ProfileTarget }): ReactElement {
         subBusy={subBusy}
         onToggleSubscribe={() => void toggleSubscribe()}
       />
-      <LiveRoomCard target={target} platformLabel={name} accentColor={color} onPlay={onPlay} />
+      {hasLiveCard && (
+        <LiveRoomCard target={target} platformLabel={name} accentColor={color} onPlay={onPlay} />
+      )}
       {actionError !== null && (
         <ErrorBanner title="播放启动失败" message={actionError} />
       )}
-      <VideoSection platformName={name} accentColor={color} onPlay={onPlay} />
+      {supportsVideo && supportsSocial ? (
+        <Tabs defaultValue="video" activationMode="manual" className="gap-5">
+          <TabsList variant="line" className="flex-nowrap border-b border-border/70 pb-1">
+            <TabsTrigger
+              value="video"
+              className="flex-none px-3 py-1.5 after:border-b-2 after:border-current after:bg-transparent"
+            >
+              个人投稿
+            </TabsTrigger>
+            <TabsTrigger
+              value="social"
+              className="flex-none px-3 py-1.5 after:border-b-2 after:border-current after:bg-transparent"
+            >
+              动态
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="video">
+            <VideoSection
+              platform={target.platform}
+              platformName={name}
+              accentColor={color}
+              onPlay={onPlay}
+            />
+          </TabsContent>
+          <TabsContent value="social">
+            <SocialSection platform={target.platform} accentColor={color} />
+          </TabsContent>
+        </Tabs>
+      ) : (
+        <>
+          {supportsVideo && (
+            <VideoSection
+              platform={target.platform}
+              platformName={name}
+              accentColor={color}
+              onPlay={onPlay}
+            />
+          )}
+          {supportsSocial && (
+            <SocialSection platform={target.platform} accentColor={color} />
+          )}
+        </>
+      )}
     </PageShell>
   );
 }

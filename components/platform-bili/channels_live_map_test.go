@@ -60,7 +60,7 @@ func TestLiveRoomMapping(t *testing.T) {
 func TestLiveHotMapping(t *testing.T) {
 	_, fs, list := newServiceChannel(t, func(req *http.Request) (*http.Response, error) {
 		return jsonResponse(http.StatusOK, `{"code":0,"data":{"list":[
-			{"roomid":24022841,"title":"热门","cover":"https://i0.hdslb.com/h.jpg","uname":"主播","online":999}
+			{"roomid":24022841,"uid":8899,"title":"热门","cover":"https://i0.hdslb.com/h.jpg","face":"https://i0.hdslb.com/f.jpg","uname":"主播","online":999}
 		],"has_more":1}}`), nil
 	})
 	ch := channelByKey(t, list, "bili:live:hot")
@@ -68,6 +68,10 @@ func TestLiveHotMapping(t *testing.T) {
 	item := page.Items[0]
 	if item.ID != "bilibili:24022841" || item.URL == nil || *item.URL != "https://live.bilibili.com/24022841" {
 		t.Errorf("id/url = %q/%v", item.ID, item.URL)
+	}
+	if item.Author == nil || item.Author.Name != "主播" || item.Author.Handle == nil || *item.Author.Handle != "8899" ||
+		item.Author.Avatar == nil || *item.Author.Avatar != "https://i0.hdslb.com/f.jpg" {
+		t.Errorf("author = %+v", item.Author)
 	}
 	if item.LiveStatus == nil || *item.LiveStatus != "live" || item.Online == nil || *item.Online != 999 {
 		t.Errorf("liveStatus/online = %v/%v", item.LiveStatus, item.Online)

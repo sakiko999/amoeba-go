@@ -11,7 +11,11 @@
             "url_list": ["https://p.douyinpic.com/live.jpg"]
           },
           "owner": {
-            "nickname": "测试主播"
+            "nickname": "测试主播",
+            "sec_uid": "MS4wLjABAAAAtest",
+            "avatar_thumb": {
+              "url_list": ["https://p.douyinpic.com/avatar.jpg"]
+            }
           }
         }
       }

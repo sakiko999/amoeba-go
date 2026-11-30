@@ -9,7 +9,7 @@ package bili
 import (
 	"context"
 	"fmt"
-	"math"
+	"strings"
 	"sync"
 
 	"mygo-host/platform"
@@ -111,6 +111,9 @@ func (c *client) fetchDynamicRaw(ctx context.Context, uid, offset string, cookie
 		Cookie:  cookie,
 	})
 	if err != nil {
+		if strings.Contains(err.Error(), "bilibili API -101") || strings.Contains(err.Error(), "bilibili API -352") {
+			return dynPage{}, fmt.Errorf("B站用户动态需要登录态（%w）：请到「登录态与密钥」页扫码登录 B站（dev 模式需加 -anon=false）", err)
+		}
 		return dynPage{}, err
 	}
 	var resp struct {
@@ -177,10 +180,15 @@ func (c *client) dynamicItems(ctx context.Context, items []dynItem, t int64) []p
 			author = items[i].Modules.ModuleAuthor
 		}
 		if author != nil && deref(author.Name) != "" {
-			item.Author = &platform.Author{Name: deref(author.Name), Avatar: author.Face}
+			item.Author = &platform.Author{
+				Name:   deref(author.Name),
+				Avatar: platform.StrOmit(toHTTPS(deref(author.Face))),
+			}
 		}
-		if author != nil && author.PubTs != nil && !math.IsNaN(*author.PubTs) && *author.PubTs != 0 {
-			item.PublishedAt = platform.Int64(int64(*author.PubTs * 1000))
+		if author != nil {
+			if pubTs, ok := platform.JSNumber(author.PubTs); ok && pubTs > 0 {
+				item.PublishedAt = platform.Int64(int64(pubTs * 1000))
+			}
 		}
 		out = append(out, item)
 	}

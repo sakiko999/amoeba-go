@@ -257,9 +257,13 @@ func playResolve(ctx context.Context, pb *Playback, raw json.RawMessage) (any, e
 }
 
 // danmakuTarget id-only 时不硬填 kind(交给平台缺省);url 命中时按路由 kind 推断。
+// 上游若传条目 kind("video"),统一归一成弹幕契约的 "vod"。
 func danmakuTarget(pb *Playback, p danmakuParams) (string, string, error) {
 	id := strings.TrimSpace(p.ID)
 	kind := p.Kind
+	if kind == "video" {
+		kind = "vod"
+	}
 	if id == "" && p.URL != "" {
 		routeID, routeKind, ok := MatchRoute(pb.Routes, p.URL)
 		if !ok {
