@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -117,7 +116,7 @@ func TestFetchRoomRedactionAndAnonRetry(t *testing.T) {
 	}
 
 	// Logged-in 415 does not anon-retry; HTTP and empty body errors preserve messages without signed URL params.
-	creds := platform.NewCredentials(filepath.Join(t.TempDir(), "creds.json"))
+	creds := platform.NewCredentials(nil)
 	_ = creds.Set("douyin", "ttwid=user_logged_in")
 	loggedSC := testContext()
 	loggedSC.Creds = creds

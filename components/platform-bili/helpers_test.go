@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -83,7 +82,7 @@ func newTestContext(t *testing.T, f *fakeServer, now int64) *platform.ServiceCon
 	return &platform.ServiceContext{
 		Logf:  func(format string, args ...any) { t.Logf(format, args...) },
 		HTTP:  &platform.HostClient{HTTP: &http.Client{Transport: roundTripFunc(f.roundTrip)}},
-		Creds: platform.NewCredentials(filepath.Join(t.TempDir(), "credentials.json")),
+		Creds: platform.NewCredentials(nil),
 		Now:   func() int64 { return now },
 	}
 }

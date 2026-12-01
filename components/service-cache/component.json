@@ -1,0 +1,12 @@
+{
+  "id": "cache",
+  "kind": "service",
+  "name": "SQLite 持久化缓存",
+  "version": "0.1.0",
+  "provides": [
+    {
+      "name": "host.cache",
+      "expose": ["stats", "clear", "prune"]
+    }
+  ]
+}

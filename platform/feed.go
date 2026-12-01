@@ -111,14 +111,17 @@ type Item struct {
 	Media         []Attachment `json:"media,omitempty"`
 
 	// Social
-	Images    []SocialImage `json:"images,omitempty"`
-	Likes     *int          `json:"likes,omitempty"`
-	Reposts   *int          `json:"reposts,omitempty"`
-	Replies   *int          `json:"replies,omitempty"`
-	IsLiked   *bool         `json:"isLiked,omitempty"`
-	Video     *string       `json:"video,omitempty"`
-	HasVideo  *bool         `json:"hasVideo,omitempty"`
-	XsecToken *string       `json:"xsecToken,omitempty"`
+	Images     []SocialImage `json:"images,omitempty"`
+	Likes      *int          `json:"likes,omitempty"`
+	Reposts    *int          `json:"reposts,omitempty"`
+	Replies    *int          `json:"replies,omitempty"`
+	IsLiked    *bool         `json:"isLiked,omitempty"`
+	Video      *string       `json:"video,omitempty"`
+	HasVideo   *bool         `json:"hasVideo,omitempty"`
+	IsLongText *bool         `json:"isLongText,omitempty"`
+	Audio      *string       `json:"audio,omitempty"`
+	AudioTitle *string       `json:"audioTitle,omitempty"`
+	XsecToken  *string       `json:"xsecToken,omitempty"`
 
 	// Video / Audio
 	Duration    *float64     `json:"duration,omitempty"`

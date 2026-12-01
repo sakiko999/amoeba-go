@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 
 	"mygo-host/platform"
@@ -27,13 +28,47 @@ func (o *stubOpener) LiveTarget(string) (Target, bool) { return o.target, true }
 type fakeGateway struct {
 	op     string
 	params json.RawMessage
+	calls  int
+	items  []platform.Item
 }
 
 func (g *fakeGateway) Register(platform.Spec) error { return nil }
 
 func (g *fakeGateway) Call(_ context.Context, op string, params json.RawMessage) (any, error) {
 	g.op, g.params = op, params
-	return platform.FetchPage{}, nil
+	g.calls++
+	return platform.FetchPage{Items: g.items}, nil
+}
+
+type stubCacheStore struct {
+	mu      sync.Mutex
+	entries map[string]platform.CacheEntry
+}
+
+func (s *stubCacheStore) Get(_ context.Context, key string) (platform.CacheEntry, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.entries[key]
+	return e, ok, nil
+}
+
+func (s *stubCacheStore) Set(_ context.Context, entry platform.CacheEntry) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.entries == nil {
+		s.entries = map[string]platform.CacheEntry{}
+	}
+	s.entries[entry.Key] = entry
+	return nil
+}
+
+func (s *stubCacheStore) Delete(context.Context, string) error              { return nil }
+func (s *stubCacheStore) DeleteByEntity(context.Context, string) (int, error) { return 0, nil }
+func (s *stubCacheStore) DeleteByScope(context.Context, string) (int, error)  { return 0, nil }
+func (s *stubCacheStore) PruneExpired(context.Context) (int, error)           { return 0, nil }
+func (s *stubCacheStore) Clear(context.Context) (int, error)                  { return 0, nil }
+func (s *stubCacheStore) Stats(context.Context) (platform.CacheStats, error) {
+	return platform.CacheStats{}, nil
 }
 
 func newActivatedSvc(t *testing.T, opener Opener, gw *fakeGateway) *Service {
@@ -95,5 +130,26 @@ func TestOpenCategoryRoutesPlatformPage(t *testing.T) {
 	if err := svc.OpenCategory(context.Background(), OpenCategoryParams{Namespace: "x"}); err == nil ||
 		!strings.Contains(err.Error(), "channel") {
 		t.Fatalf("err = %v, want channel validation", err)
+	}
+}
+
+func TestFetchCategoriesCached(t *testing.T) {
+	gw := &fakeGateway{items: []platform.Item{{ID: "cat-1", Kind: platform.KindCategory, Title: "英雄联盟"}}}
+	svc := newActivatedSvc(t, &stubOpener{}, gw)
+	cache := &stubCacheStore{}
+	AttachCache(svc, cache)
+
+	res1, err := svc.Fetch(context.Background(), FetchParams{Namespace: "bili", Channel: "bili:categories"})
+	if err != nil || gw.calls != 1 {
+		t.Fatalf("first fetch err=%v calls=%d", err, gw.calls)
+	}
+	res2, err := svc.Fetch(context.Background(), FetchParams{Namespace: "bili", Channel: "bili:categories"})
+	if err != nil || gw.calls != 1 {
+		t.Fatalf("second category fetch should hit cache, err=%v calls=%d", err, gw.calls)
+	}
+	p1, ok1 := res1.(platform.FetchPage)
+	p2, ok2 := res2.(platform.FetchPage)
+	if !ok1 || !ok2 || len(p1.Items) != 1 || len(p2.Items) != 1 || p2.Items[0].ID != "cat-1" {
+		t.Fatalf("unexpected category results: %#v / %#v", res1, res2)
 	}
 }

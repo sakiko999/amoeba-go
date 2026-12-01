@@ -19,17 +19,23 @@ import (
 
 const cacheTTL = 7 * 24 * time.Hour
 
-// Cache provider 响应缓存(并发安全)。
+// Cache provider 响应缓存(并发安全;支持优先挂载统一 CacheStore，否则回退文件缓存)。
 type Cache struct {
-	dir string
+	dir   string
+	store CacheStore
 }
 
-// NewCache 建缓存;dir 形如 <userData>/provider-cache。
+// NewCache 建文件缓存;dir 形如 <userData>/provider-cache。
 func NewCache(dir string) (*Cache, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
 	return &Cache{dir: dir}, nil
+}
+
+// NewCacheWithStore 基于统一 CacheStore 构造 provider KV 缓存（不生成散落小文件）。
+func NewCacheWithStore(store CacheStore) *Cache {
+	return &Cache{store: store}
 }
 
 type cacheEntry struct {
@@ -43,6 +49,16 @@ func (c *Cache) path(key string) string {
 }
 
 func (c *Cache) get(key string) (string, bool) {
+	if c == nil {
+		return "", false
+	}
+	if c.store != nil {
+		entry, ok, err := c.store.Get(context.Background(), "kv:"+key)
+		if err != nil || !ok {
+			return "", false
+		}
+		return string(entry.Payload), true
+	}
 	data, err := os.ReadFile(c.path(key))
 	if err != nil {
 		return "", false
@@ -58,6 +74,20 @@ func (c *Cache) get(key string) (string, bool) {
 }
 
 func (c *Cache) set(key, value string) {
+	if c == nil {
+		return
+	}
+	if c.store != nil {
+		nowMs := time.Now().UnixMilli()
+		_ = c.store.Set(context.Background(), CacheEntry{
+			Key:       "kv:" + key,
+			Scope:     CacheScopeKV,
+			Payload:   []byte(value),
+			FetchedAt: nowMs,
+			ExpiresAt: nowMs + cacheTTL.Milliseconds(),
+		})
+		return
+	}
 	entry := cacheEntry{Value: value, CreatedAt: time.Now().UnixMilli()}
 	data, err := json.Marshal(entry)
 	if err != nil {

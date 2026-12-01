@@ -41,6 +41,8 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
+  --scrollbar-thumb: oklch(0.58 0 0);
+  --scrollbar-track: transparent;
 }
 
 .dark {
@@ -76,6 +78,8 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
+  --scrollbar-thumb: oklch(0.56 0 0);
+  --scrollbar-track: transparent;
 }
 
 @theme inline {
@@ -120,6 +124,10 @@
   * {
     @apply border-border outline-ring/50;
   }
+  html {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
   body {
     @apply bg-background text-foreground;
     accent-color: var(--primary);
@@ -127,6 +135,52 @@
   ::selection {
     background: color-mix(in oklab, var(--primary) 18%, transparent);
     color: var(--foreground);
+  }
+}
+
+/* 统一可滚容器（详情信息栏 / 暗色缩略图条等），对齐全局细滚动条与高对比度回退 */
+.ui-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+.ui-scrollbar-dark {
+  --scrollbar-thumb: oklch(0.62 0 0);
+  --scrollbar-track: transparent;
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --scrollbar-thumb: #000000;
+    --scrollbar-track: #ffffff;
+  }
+  .dark,
+  .ui-scrollbar-dark {
+    --scrollbar-thumb: #ffffff;
+    --scrollbar-track: #000000;
+  }
+}
+
+@supports not (scrollbar-color: auto) {
+  html,
+  .ui-scrollbar {
+    scrollbar-width: auto;
+  }
+  html::-webkit-scrollbar,
+  .ui-scrollbar::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  html::-webkit-scrollbar-thumb,
+  .ui-scrollbar::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+  html::-webkit-scrollbar-track,
+  .ui-scrollbar::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
   }
 }
 

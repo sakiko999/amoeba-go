@@ -26,11 +26,12 @@ func testContext() *platform.ServiceContext {
 	}
 }
 
-// resetState 清包级可变状态(用户缓存/视频流缓存/匿名 cookie)。
+// resetState 清包级可变状态(用户缓存/视频流缓存/匿名 cookie/会话分页缓存)。
 func resetState() {
 	userCache = userCacheState{m: map[string]userHit{}}
 	videoStreamCache.reset()
 	anonCookie = cookieJarState{}
+	douyinVideoSessions.resetAll()
 }
 
 func fixture(t *testing.T, name string) []byte {
@@ -56,19 +57,25 @@ func captureJS(target *jsCall) platform.JSRunner {
 }
 
 type fakeBrowser struct {
-	cookies      map[string]string
-	cookiesErr   error
-	captured     []platform.CapturedResponse
-	captureErr   error
-	origin       string
-	cookiesURL   string
-	captureURL   string
-	match        func(*url.URL) bool
-	idle         time.Duration
-	timeout      time.Duration
-	captureCalls int
-	closeCalls   int
-	closeCtxErr  error
+	cookies        map[string]string
+	cookiesErr     error
+	captured       []platform.CapturedResponse
+	captureErr     error
+	origin         string
+	cookiesURL     string
+	captureURL     string
+	match          func(*url.URL) bool
+	idle           time.Duration
+	timeout        time.Duration
+	captureCalls   int
+	closeCalls     int
+	closeCtxErr    error
+	onLocation     func() any
+	onScroll       func() any
+	navQueue       [][]platform.CapturedResponse
+	scrollQueue    [][]platform.CapturedResponse
+	sessionCalls   []string
+	closedSessions []string
 }
 
 func (b *fakeBrowser) Do(_ context.Context, origin string, fn func(platform.BrowserPage) error) error {
@@ -82,11 +89,40 @@ func (b *fakeBrowser) CloseTab(ctx context.Context, _ string) error {
 	return ctx.Err()
 }
 
+type fakeSessionBrowser struct {
+	*fakeBrowser
+}
+
+func (b *fakeSessionBrowser) DoSession(_ context.Context, sessionKey, origin string, fn func(platform.BrowserPage) error) error {
+	b.origin = origin
+	b.sessionCalls = append(b.sessionCalls, sessionKey)
+	return fn(&fakePage{browser: b.fakeBrowser})
+}
+
+func (b *fakeSessionBrowser) CloseSession(_ context.Context, sessionKey string) error {
+	b.closedSessions = append(b.closedSessions, sessionKey)
+	return nil
+}
+
 type fakePage struct{ browser *fakeBrowser }
 
 func (p *fakePage) Navigate(context.Context, string) error { return errUnexpectedCall }
 
-func (p *fakePage) Evaluate(context.Context, string) (any, error) { return nil, errUnexpectedCall }
+func (p *fakePage) Evaluate(_ context.Context, expression string) (any, error) {
+	switch expression {
+	case douyinLocationExpr:
+		if p.browser.onLocation != nil {
+			return p.browser.onLocation(), nil
+		}
+		return `{"origin":"https://www.douyin.com","pathname":"/user/MS4w","scrollHeight":1200}`, nil
+	case douyinScrollStepExpr:
+		if p.browser.onScroll != nil {
+			return p.browser.onScroll(), nil
+		}
+		return float64(2400), nil
+	}
+	return nil, errUnexpectedCall
+}
 
 func (p *fakePage) WaitUntil(context.Context, string, time.Duration) error {
 	return errUnexpectedCall
@@ -101,11 +137,27 @@ func (p *fakePage) CaptureNavigate(_ context.Context, rawURL string, match func(
 	p.browser.captureCalls++
 	p.browser.captureURL, p.browser.match = rawURL, match
 	p.browser.idle, p.browser.timeout = idle, timeout
+	if len(p.browser.navQueue) > 0 {
+		out := p.browser.navQueue[0]
+		p.browser.navQueue = p.browser.navQueue[1:]
+		return out, p.browser.captureErr
+	}
 	return p.browser.captured, p.browser.captureErr
 }
 
-func (p *fakePage) Capture(context.Context, func() error, func(*url.URL) bool,
-	time.Duration, time.Duration) ([]platform.CapturedResponse, error) {
+func (p *fakePage) Capture(_ context.Context, trigger func() error, match func(*url.URL) bool,
+	idle, timeout time.Duration) ([]platform.CapturedResponse, error) {
+	p.browser.captureCalls++
+	p.browser.match = match
+	p.browser.idle, p.browser.timeout = idle, timeout
+	if err := trigger(); err != nil {
+		return nil, err
+	}
+	if len(p.browser.scrollQueue) > 0 {
+		out := p.browser.scrollQueue[0]
+		p.browser.scrollQueue = p.browser.scrollQueue[1:]
+		return out, p.browser.captureErr
+	}
 	return nil, errUnexpectedCall
 }
 

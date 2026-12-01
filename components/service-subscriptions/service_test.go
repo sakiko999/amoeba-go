@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -80,10 +79,62 @@ func TestParseManualAndIdentity(t *testing.T) {
 	}
 }
 
+type memSubDB struct {
+	mu   sync.Mutex
+	rows map[string][]any
+}
+
+func newMemSubDB() *memSubDB { return &memSubDB{rows: map[string][]any{}} }
+
+func (m *memSubDB) Query(_ context.Context, sql string, _ ...any) (platform.SQLRows, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if strings.Contains(sql, "FROM subscriptions") {
+		out := make([][]any, 0, len(m.rows))
+		for _, r := range m.rows {
+			out = append(out, r)
+		}
+		return platform.SQLRows{Values: out}, nil
+	}
+	return platform.SQLRows{}, nil
+}
+
+func (m *memSubDB) Execute(_ context.Context, sql string, args ...any) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if strings.Contains(sql, "INSERT OR REPLACE INTO subscriptions") && len(args) >= 17 {
+		cp := make([]any, 17)
+		copy(cp, args[:17])
+		m.rows[platform.SQLString(args[0])] = cp
+		return 1, nil
+	}
+	if strings.Contains(sql, "DELETE FROM subscriptions") && len(args) >= 1 {
+		delete(m.rows, platform.SQLString(args[0]))
+		return 1, nil
+	}
+	return 0, nil
+}
+
+func (m *memSubDB) Transaction(ctx context.Context, stmts []platform.SQLStatement) error {
+	for _, s := range stmts {
+		if _, err := m.Execute(ctx, s.SQL, s.Args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *memSubDB) KVGet(context.Context, string) (string, bool, error) { return "", false, nil }
+func (m *memSubDB) KVSet(context.Context, string, string) error        { return nil }
+func (m *memSubDB) KVDelete(context.Context, string) error             { return nil }
+func (m *memSubDB) SizeBytes() int64                                   { return 0 }
+func (m *memSubDB) Vacuum(context.Context) error                       { return nil }
+func (m *memSubDB) Close() error                                       { return nil }
+
 func TestStoreDedupMergeAndReload(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "subscriptions.json")
+	db := newMemSubDB()
 	var emitted int
-	svc, _, err := NewService(path, &fakeOpener{}, func([]Entity) { emitted++ })
+	svc, _, err := NewService(db, &fakeOpener{}, func([]Entity) { emitted++ })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,8 +170,8 @@ func TestStoreDedupMergeAndReload(t *testing.T) {
 		t.Errorf("emitted = %d, want >= 2", emitted)
 	}
 
-	// 从磁盘重新加载
-	svc2, _, err := NewService(path, &fakeOpener{}, nil)
+	// 从同一持久化库重新加载
+	svc2, _, err := NewService(db, &fakeOpener{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,9 +189,8 @@ func TestStoreDedupMergeAndReload(t *testing.T) {
 }
 
 func TestRefreshMultiPlatformAndIsolation(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "subscriptions.json")
 	opener := &fakeOpener{}
-	svc, comp, err := NewService(path, opener, nil)
+	svc, comp, err := NewService(nil, opener, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

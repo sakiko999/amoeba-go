@@ -1,6 +1,6 @@
 // 平台身份解析与数据源映射:搜索条目 → ProfileTarget(名字/头像/直播间/身份/支持板块),
 // 以及主页视频/动态列表 → 各平台的 fetch 渠道。
-// 板块能力:bili(live+video+social)、douyin/douyu/twitch/youtube(live+video)、
+// 板块能力:bili/douyin(live+video+social)、douyu/twitch/youtube(live+video)、
 // huya(live)、weibo/xhs(social)。缺对应源时明确报错。
 
 package profile
@@ -25,9 +25,9 @@ var (
 // sectionsOf 返回平台在个人主页支持的板块列表（按 live / video / social 排序）。
 func sectionsOf(ns string) []string {
 	switch ns {
-	case "bili":
+	case "bili", "douyin":
 		return []string{"live", "video", "social"}
-	case "douyin", "douyu", "twitch", "youtube":
+	case "douyu", "twitch", "youtube":
 		return []string{"live", "video"}
 	case "huya":
 		return []string{"live"}
@@ -128,7 +128,7 @@ func videosSource(t ProfileTarget) (string, platform.SourceInfo, error) {
 		if t.UID == "" {
 			return "", nil, errors.New("抖音主页缺少用户 sec_uid,无法拉投稿列表")
 		}
-		return "douyin:user_video", platform.SourceInfo{"secUid": t.UID}, nil
+		return "douyin:user_social", platform.SourceInfo{"secUid": t.UID}, nil
 	case "douyu":
 		if t.RoomID == "" {
 			return "", nil, errors.New("斗鱼主页缺少房间号,无法拉回看列表")
@@ -161,6 +161,11 @@ func socialSource(t ProfileTarget) (string, platform.SourceInfo, error) {
 			return "", nil, errors.New("B站主页缺少 UP 主 uid,无法拉动态列表")
 		}
 		return "bili:dynamic", platform.SourceInfo{"uid": t.UID}, nil
+	case "douyin":
+		if t.UID == "" {
+			return "", nil, errors.New("抖音主页缺少用户 sec_uid,无法拉作品动态列表")
+		}
+		return "douyin:user_social", platform.SourceInfo{"secUid": t.UID}, nil
 	case "weibo":
 		if t.UID == "" {
 			return "", nil, errors.New("微博主页缺少用户 UID,无法拉动态列表")

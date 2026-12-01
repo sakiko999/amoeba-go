@@ -47,7 +47,14 @@ type Opener interface {
 type Service struct {
 	opener Opener
 	gw     platform.OpCaller
-	proxy  *mediaProxy
+	proxy  *platform.MediaProxy
+}
+
+// AttachMediaProxy 注入宿主共享的媒体代理（避免在 *Service 暴露非 IPC 方法）。
+func AttachMediaProxy(s *Service, p *platform.MediaProxy) {
+	if s != nil && p != nil {
+		s.proxy = p
+	}
 }
 
 // NewService 返回页面绑定用的 Service 与参与拓扑激活的组件包装。
@@ -56,7 +63,7 @@ func NewService(opener Opener) (*Service, platform.Service, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	s := &Service{opener: opener, proxy: newMediaProxy()}
+	s := &Service{opener: opener, proxy: platform.NewMediaProxy()}
 	return s, &component{s: s, m: m}, nil
 }
 
@@ -133,7 +140,7 @@ func (s *Service) Resolve(ctx context.Context, p PlayParams) (H5Target, error) {
 		Kind:      p.Kind,
 		Namespace: p.Namespace,
 		URL:       p.URL,
-		Streams:   s.proxy.wrapStreams(result.Streams),
+		Streams:   s.proxy.WrapStreams(result.Streams),
 	}, nil
 }
 

@@ -1,11 +1,14 @@
-// Router 把平台层的 Browser 调用映射到实例池:每次 Do/DoAs/读 cookie 都是一次
-// 任务(独占一个实例,结束即释放);登录用 Hold 长期占住同一平台实例,直到
-// CloseTabAs。平台亲和由 ProfileKey 决定,不再跨 origin 共享一个常驻载具。
+// Router 把平台层的 Browser / BrowserSession 调用映射到实例池:
+//   - Do 是短任务:共享平台进程,通过 DoOnce 在返回前立刻关闭自己的 target;
+//   - DoSession / CloseSession 是浏览会话:按 sessionKey 保活独立 target,
+//     支持滑动空闲 TTL(90s)与全局上限(2 个 LRU)自动回收;
+//   - Hold / DoAs / CloseTabAs 服务于扫码登录长流程。
 
 package browser
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -14,47 +17,283 @@ import (
 	"mygo-host/platform"
 )
 
-// loginPinTTL 是登录会话占住平台实例的上限;页面关闭/崩溃没回调 CloseTabAs 时兜底释放。
-const loginPinTTL = 10 * time.Minute
+const (
+	// loginPinTTL 是登录会话占住平台实例的上限;页面关闭/崩溃没回调 CloseTabAs 时兜底释放。
+	loginPinTTL           = 10 * time.Minute
+	defaultSessionIdleTTL = 90 * time.Second
+	defaultMaxSessions    = 2
+	sessionCloseTimeout   = 5 * time.Second
+)
 
-var _ platform.Browser = (*Router)(nil)
+var (
+	_ platform.Browser        = (*Router)(nil)
+	_ platform.BrowserSession = (*Router)(nil)
+)
 
 type pin struct {
 	lease *Lease
 	timer *time.Timer
 }
 
-type Router struct {
-	pool *Pool
-	logf func(string, ...any)
+type browserSession struct {
+	key      string
+	profile  string
+	lease    *Lease
+	lastUsed time.Time
+	active   int
+	closed   bool
+	timer    *time.Timer
+}
 
-	mu     sync.Mutex
-	pinned map[string]*pin
+type Router struct {
+	pool        *Pool
+	logf        func(string, ...any)
+	sessionTTL  time.Duration
+	maxSessions int
+
+	mu       sync.Mutex
+	pinned   map[string]*pin
+	sessions map[string]*browserSession
 }
 
 func NewRouter(pool *Pool, logf func(string, ...any)) *Router {
-	if logf == nil {
+	if logf == nil && pool != nil {
 		logf = pool.logf
 	}
-	return &Router{pool: pool, logf: logf, pinned: map[string]*pin{}}
+	return &Router{
+		pool:        pool,
+		logf:        logf,
+		sessionTTL:  defaultSessionIdleTTL,
+		maxSessions: defaultMaxSessions,
+		pinned:      map[string]*pin{},
+		sessions:    map[string]*browserSession{},
+	}
 }
 
-// Do 在平台实例上执行一次独占任务。
+// Do 在平台实例上执行一次短任务,返回前立刻关闭自己的 target。
 func (r *Router) Do(ctx context.Context, origin string, fn func(platform.BrowserPage) error) error {
-	key, err := ProfileKey(origin)
+	profile, err := ProfileKey(origin)
 	if err != nil {
 		return err
 	}
-	lease, err := r.acquire(ctx, key)
+	norm, err := normalizeOrigin(origin)
+	if err != nil {
+		return err
+	}
+	lease, err := r.acquire(ctx, profile)
 	if err != nil {
 		return err
 	}
 	defer lease.Release()
-	return lease.Bridge().Do(ctx, origin, fn)
+	return lease.Bridge().DoOnce(ctx, norm, origin, fn)
 }
 
-// CloseTab 是空操作:实例空闲回收时会关闭全部 target,页面状态不跨任务保留。
+// CloseTab 是空操作:Do 已在返回前精确关闭自己的 target。
 func (r *Router) CloseTab(context.Context, string) error { return nil }
+
+// DoSession 在按 sessionKey 保活的独立 page target 上执行任务(用于连续滚动翻页)。
+func (r *Router) DoSession(ctx context.Context, sessionKey, origin string, fn func(platform.BrowserPage) error) error {
+	if strings.TrimSpace(sessionKey) == "" {
+		return errors.New("browser: DoSession 缺少 sessionKey")
+	}
+	if fn == nil {
+		return errors.New("browser: DoSession 缺少回调")
+	}
+	profile, err := ProfileKey(origin)
+	if err != nil {
+		return err
+	}
+	s, err := r.acquireSession(ctx, sessionKey, profile)
+	if err != nil {
+		return err
+	}
+	defer r.finishSession(s)
+	return s.lease.Bridge().DoAs(ctx, sessionKey, origin, fn)
+}
+
+// CloseSession 主动关闭会话 target 并释放对应进程租约,幂等。
+func (r *Router) CloseSession(ctx context.Context, sessionKey string) error {
+	r.mu.Lock()
+	s := r.sessions[sessionKey]
+	if s == nil {
+		r.mu.Unlock()
+		return nil
+	}
+	delete(r.sessions, sessionKey)
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+	s.closed = true
+	active := s.active
+	r.mu.Unlock()
+	if active > 0 {
+		return nil
+	}
+	return r.closeSessionResources(ctx, s)
+}
+
+func (r *Router) acquireSession(ctx context.Context, key, profile string) (*browserSession, error) {
+	r.mu.Lock()
+	if s := r.sessions[key]; s != nil && !s.closed {
+		if s.profile == profile {
+			if s.timer != nil {
+				s.timer.Stop()
+				s.timer = nil
+			}
+			s.active++
+			s.lastUsed = time.Now()
+			r.mu.Unlock()
+			return s, nil
+		}
+		delete(r.sessions, key)
+		if s.timer != nil {
+			s.timer.Stop()
+			s.timer = nil
+		}
+		s.closed = true
+		if s.active == 0 {
+			r.mu.Unlock()
+			_ = r.closeSessionResources(ctx, s)
+			r.mu.Lock()
+		}
+	}
+	victim := r.popLRUSessionLocked()
+	r.mu.Unlock()
+	if victim != nil {
+		_ = r.closeSessionResources(ctx, victim)
+	}
+
+	lease, err := r.acquire(ctx, profile)
+	if err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	if existing := r.sessions[key]; existing != nil && !existing.closed && existing.profile == profile {
+		if existing.timer != nil {
+			existing.timer.Stop()
+			existing.timer = nil
+		}
+		existing.active++
+		existing.lastUsed = time.Now()
+		r.mu.Unlock()
+		lease.Release()
+		return existing, nil
+	}
+	s := &browserSession{key: key, profile: profile, lease: lease, lastUsed: time.Now(), active: 1}
+	r.sessions[key] = s
+	r.mu.Unlock()
+	return s, nil
+}
+
+func (r *Router) popLRUSessionLocked() *browserSession {
+	if r.maxSessions <= 0 || len(r.sessions) < r.maxSessions {
+		return nil
+	}
+	var victim *browserSession
+	for _, s := range r.sessions {
+		if s.active == 0 && !s.closed && (victim == nil || s.lastUsed.Before(victim.lastUsed)) {
+			victim = s
+		}
+	}
+	if victim == nil {
+		return nil
+	}
+	delete(r.sessions, victim.key)
+	if victim.timer != nil {
+		victim.timer.Stop()
+		victim.timer = nil
+	}
+	victim.closed = true
+	return victim
+}
+
+func (r *Router) finishSession(s *browserSession) {
+	r.mu.Lock()
+	s.active--
+	s.lastUsed = time.Now()
+	shouldClose := s.closed && s.active == 0
+	if !s.closed && s.active == 0 {
+		if r.sessionTTL <= 0 {
+			delete(r.sessions, s.key)
+			s.closed = true
+			shouldClose = true
+		} else {
+			if s.timer != nil {
+				s.timer.Stop()
+			}
+			s.timer = time.AfterFunc(r.sessionTTL, func() { r.expireSession(s) })
+		}
+	}
+	r.mu.Unlock()
+	if shouldClose {
+		_ = r.closeSessionResources(context.Background(), s)
+	}
+}
+
+func (r *Router) expireSession(target *browserSession) {
+	r.mu.Lock()
+	if r.sessions[target.key] != target || target.active > 0 || target.closed || time.Since(target.lastUsed) < r.sessionTTL {
+		r.mu.Unlock()
+		return
+	}
+	delete(r.sessions, target.key)
+	target.closed = true
+	r.mu.Unlock()
+	_ = r.closeSessionResources(context.Background(), target)
+}
+
+// Configure 热更新会话空闲 TTL 与最大保活会话数,超限或已到期会话立即回收。
+func (r *Router) Configure(sessionTTL time.Duration, maxSessions int) {
+	if maxSessions < 1 {
+		maxSessions = 1
+	}
+	if sessionTTL < 15*time.Second {
+		sessionTTL = 15 * time.Second
+	}
+	r.mu.Lock()
+	r.sessionTTL = sessionTTL
+	r.maxSessions = maxSessions
+	var victims []*browserSession
+	for len(r.sessions) > r.maxSessions {
+		v := r.popLRUSessionLocked()
+		if v == nil {
+			break
+		}
+		victims = append(victims, v)
+	}
+	now := time.Now()
+	for key, s := range r.sessions {
+		if s.active > 0 || s.closed {
+			continue
+		}
+		if s.timer != nil {
+			s.timer.Stop()
+			s.timer = nil
+		}
+		elapsed := now.Sub(s.lastUsed)
+		if elapsed >= r.sessionTTL {
+			delete(r.sessions, key)
+			s.closed = true
+			victims = append(victims, s)
+			continue
+		}
+		sess := s
+		sess.timer = time.AfterFunc(r.sessionTTL-elapsed, func() { r.expireSession(sess) })
+	}
+	r.mu.Unlock()
+	for _, v := range victims {
+		_ = r.closeSessionResources(context.Background(), v)
+	}
+}
+
+func (r *Router) closeSessionResources(ctx context.Context, s *browserSession) error {
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionCloseTimeout)
+	defer cancel()
+	err := s.lease.Bridge().CloseTabAs(closeCtx, s.key)
+	s.lease.Release()
+	return err
+}
 
 // DoAs 在 pin 住的登录实例上执行;未 pin 时作为一次性任务执行。
 func (r *Router) DoAs(ctx context.Context, key, origin string, fn func(platform.BrowserPage) error) error {
@@ -73,7 +312,7 @@ func (r *Router) DoAs(ctx context.Context, key, origin string, fn func(platform.
 	return lease.Bridge().DoAs(ctx, key, origin, fn)
 }
 
-// Hold 为登录会话独占平台实例,直到 CloseTabAs;登录 pin 超过 loginPinTTL 自动释放。
+// Hold 为登录会话占住平台实例直到 CloseTabAs;超过 loginPinTTL 自动释放。
 func (r *Router) Hold(ctx context.Context, key, origin string) error {
 	profile, err := ProfileKey(origin)
 	if err != nil {

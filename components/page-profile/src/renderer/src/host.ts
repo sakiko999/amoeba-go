@@ -55,6 +55,7 @@ export interface ProfileSocialItem {
   url?: string;
   content?: string;
   thumbnail?: string;
+  poster?: string;
   publishedAt?: number;
   author?: { name: string; avatar?: string; handle?: string };
   images?: ProfileSocialImage[];
@@ -63,6 +64,9 @@ export interface ProfileSocialItem {
   replies?: number;
   hasVideo?: boolean;
   video?: string;
+  isLongText?: boolean;
+  audio?: string;
+  audioTitle?: string;
   xsecToken?: string;
 }
 

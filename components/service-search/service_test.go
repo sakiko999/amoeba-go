@@ -342,3 +342,43 @@ func TestCacheTTLAndEviction(t *testing.T) {
 		t.Error("最旧条目应被逐出")
 	}
 }
+
+func TestSearchWrapsAntiHotlinkAvatarsWithoutPollutingCache(t *testing.T) {
+	gw := gateway.New(func(string, ...any) {})
+	if err := gw.Register(platform.Spec{
+		Namespace: "weibo", Label: "微博",
+		Tags: []string{"platform.data", "search.entity"},
+		Ops: stubOps(platform.SearchSpec{
+			Scopes: []platform.SearchScope{platform.SearchEntity},
+			Search: func(ctx context.Context, p platform.SearchParams) (platform.FetchPage, error) {
+				return platform.FetchPage{Items: []platform.Item{{
+					ID:        "wb-u1",
+					SourceID:  "weibo",
+					Kind:      platform.KindSocial,
+					Title:     "博主",
+					Thumbnail: platform.Str("http://wx1.sinaimg.cn/thumb.jpg"),
+					Author:    &platform.Author{Name: "博主", Avatar: platform.Str("http://tvax1.sinaimg.cn/a.jpg")},
+				}}}, nil
+			},
+		}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	svc := newSvc(t, gw)
+	proxy := platform.NewMediaProxy()
+	t.Cleanup(proxy.Close)
+	AttachMediaProxy(svc, proxy)
+
+	res, err := svc.Query(context.Background(), QueryParams{Keyword: "博主"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotItem := res.Groups[0].Items[0]
+	if !strings.HasPrefix(*gotItem.Thumbnail, "http://127.0.0.1:") || !strings.HasPrefix(*gotItem.Author.Avatar, "http://127.0.0.1:") {
+		t.Fatalf("expected proxied urls on output, got %+v", gotItem)
+	}
+	cached, ok := svc.cache.get(cacheKey(QueryParams{Keyword: "博主", Scope: platform.SearchEntity}), time.Now())
+	if !ok || strings.Contains(*cached.Groups[0].Items[0].Thumbnail, "127.0.0.1:") {
+		t.Fatalf("search cache must retain raw upstream urls, got %+v", cached)
+	}
+}

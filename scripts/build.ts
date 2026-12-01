@@ -7,6 +7,8 @@
  * 用法：bun run scripts/build.ts [dev|build|fe|chrome|pages|vendor] [options] [page...]
  *   --force / -f          忽略增量缓存强制全量构建（环境变量 BUILD_FORCE=1）
  *   --concurrency=N       并发 worker 数（环境变量 BUILD_CONCURRENCY=N）
+ *   --release-data        dev 模式下传递 -release-data 复用正式版全局数据目录
+ *   -- [go-flags...]      dev 模式下原样透传参数给 go run .
  *   pages [name...]       仅构建指定页面组件（支持 page-xxx 或简名 xxx）
  */
 
@@ -54,13 +56,21 @@ function parseConcurrency(raw: string): number {
 function parseCli(argv: string[]) {
   let force = process.env.BUILD_FORCE === "1";
   let concurrency = defaultConcurrency();
+  let releaseData = false;
   const positional: string[] = [];
+  const goArgs: string[] = [];
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === undefined) continue;
+    if (arg === "--") {
+      goArgs.push(...argv.slice(i + 1));
+      break;
+    }
     if (arg === "--force" || arg === "-f") {
       force = true;
+    } else if (arg === "--release-data" || arg === "-release-data") {
+      releaseData = true;
     } else if (arg.startsWith("--concurrency=")) {
       concurrency = parseConcurrency(arg.slice("--concurrency=".length));
     } else if (arg === "--concurrency") {
@@ -83,7 +93,13 @@ function parseCli(argv: string[]) {
   if (pageFilters.length > 0 && mode !== "pages") {
     throw new Error(`仅 pages 子命令支持页面过滤参数: ${pageFilters.join(", ")}`);
   }
-  return { mode, force, concurrency, pageFilters };
+  if ((releaseData || goArgs.length > 0) && mode !== "dev") {
+    throw new Error("仅 dev 子命令支持 --release-data 与 -- 透传参数给 Go 宿主");
+  }
+  if (releaseData && !goArgs.includes("-release-data")) {
+    goArgs.unshift("-release-data");
+  }
+  return { mode, force, concurrency, pageFilters, goArgs };
 }
 
 function discoverPages(filters: string[]): { name: string; dir: string }[] {
@@ -282,7 +298,7 @@ async function prepareStage2Tasks(
   return tasks;
 }
 
-const { mode, force, concurrency, pageFilters } = parseCli(process.argv.slice(2));
+const { mode, force, concurrency, pageFilters, goArgs } = parseCli(process.argv.slice(2));
 const needVendor = mode === "vendor" || mode === "pages" || mode === "fe" || mode === "dev" || mode === "build";
 const pages =
   mode === "pages" || mode === "fe" || mode === "dev" || mode === "build"
@@ -306,7 +322,7 @@ try {
 }
 
 if (mode === "dev") {
-  await runInherit(["go", "run", "."]);
+  await runInherit(["go", "run", ".", ...goArgs]);
 } else if (mode === "build") {
   const [assets, native] = await Promise.all([
     runBuffered(["bun", "run", "scripts/release-assets.ts"]),

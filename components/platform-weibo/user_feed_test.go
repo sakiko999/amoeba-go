@@ -6,7 +6,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -80,13 +79,15 @@ func TestWeiboUserFeedWarmupPaginationAndDetail(t *testing.T) {
 							"pic_infos": [],
 							"user": {"screen_name": "原作者"},
 							"page_info": {
-								"type": "video",
+								"type": 11,
+								"object_type": 0,
 								"page_pic": "http://wx1.sinaimg.cn/thumb.jpg",
 								"media_info": []
 							}
 						}
 					}, {
 						"idstr": "5002",
+						"isLongText": true,
 						"created_at": "Mon Nov 30 09:00:00 +0800 2026",
 						"text_raw": "外链视频动态",
 						"attitudes_count": "7",
@@ -96,6 +97,13 @@ func TestWeiboUserFeedWarmupPaginationAndDetail(t *testing.T) {
 							"page_pic": "http://wx1.sinaimg.cn/vthumb.jpg",
 							"media_info": []
 						},
+						"user": {"id": 12345, "screen_name": "博主A"}
+					}, {
+						"idstr": "5003",
+						"created_at": "Mon Nov 30 08:00:00 +0800 2026",
+						"text_raw": "空数组 page_info 动态",
+						"pic_infos": [],
+						"page_info": [],
 						"user": {"id": 12345, "screen_name": "博主A"}
 					}]
 				}
@@ -116,7 +124,7 @@ func TestWeiboUserFeedWarmupPaginationAndDetail(t *testing.T) {
 		}
 	})
 
-	creds := platform.NewCredentials(filepath.Join(t.TempDir(), "creds.json"))
+	creds := platform.NewCredentials(nil)
 	if err := creds.Set("weibo", "SUB=ok; SSOLoginState=1"); err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +138,7 @@ func TestWeiboUserFeedWarmupPaginationAndDetail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(first.Items) != 2 || mymblogCalls != 2 {
+	if len(first.Items) != 3 || mymblogCalls != 2 {
 		t.Fatalf("items=%d mymblogCalls=%d", len(first.Items), mymblogCalls)
 	}
 	it := first.Items[0]
@@ -149,7 +157,8 @@ func TestWeiboUserFeedWarmupPaginationAndDetail(t *testing.T) {
 	}
 	vpost := first.Items[1]
 	if vpost.Thumbnail == nil || *vpost.Thumbnail != "https://wx1.sinaimg.cn/vthumb.jpg" ||
-		vpost.Likes == nil || *vpost.Likes != 7 {
+		vpost.Likes == nil || *vpost.Likes != 7 ||
+		vpost.IsLongText == nil || !*vpost.IsLongText {
 		t.Errorf("vpost = %+v", vpost)
 	}
 	if seenXSRF != "xsrf_1" || !strings.Contains(seenCookie, "WBPSESS=wbp_1") || !strings.HasSuffix(seenReferer, "/u/12345") {
@@ -175,31 +184,137 @@ func TestWeiboUserFeedWarmupPaginationAndDetail(t *testing.T) {
 	}
 }
 
-func TestWeiboUserFeedBrowserFallbackAndAuthHint(t *testing.T) {
+func TestWeiboUserFeedStrictModeAndBrowserSession(t *testing.T) {
 	resetWebSessionCache()
-	fb := &fakeBrowser{
+	weiboFeedSessions.resetAll()
+	t.Cleanup(func() {
+		resetWebSessionCache()
+		weiboFeedSessions.resetAll()
+	})
+
+	// 1. 默认 http 方案无凭证时不回退浏览器，直接报错
+	fbStrict := &fakeBrowser{
+		responses: []platform.CapturedResponse{{
+			URL:  "https://weibo.com/ajax/statuses/mymblog?uid=42",
+			Body: `{"ok":1,"data":{"list":[{"idstr":"10","text_raw":"不应回退","user":{"id":42,"screen_name":"U"}}]}}`,
+		}},
+	}
+	scStrict := &platform.ServiceContext{
+		HTTP:    platform.NewHostClient(),
+		Browser: fbStrict,
+		Now:     func() int64 { return testNow },
+		Logf:    func(string, ...any) {},
+	}
+	if _, err := channels(scStrict)[0].GetSource(platform.SourceInfo{"uid": "42"}).Fetch(context.Background()); err == nil ||
+		!strings.Contains(err.Error(), "登录态与密钥") {
+		t.Fatalf("http 方案缺登录态应直接报错, err=%v", err)
+	}
+	if len(fbStrict.calls) != 0 {
+		t.Fatalf("http 方案不应回退浏览器, calls=%v", fbStrict.calls)
+	}
+
+	// 2. browser 方案不请求 HTTP，支持一次性捕获与 BrowserSession 连续滚动翻页
+	settings := platform.NewSettings(nil)
+	if err := settings.SetPlatformFetchMode("weibo", platform.FetchModeBrowser); err != nil {
+		t.Fatal(err)
+	}
+
+	fbOnce := &fakeBrowser{
 		responses: []platform.CapturedResponse{{
 			URL:  "https://weibo.com/ajax/statuses/mymblog?uid=42",
 			Body: `{"ok":1,"data":{"list":[{"idstr":"10","text_raw":"浏览器动态","user":{"id":42,"screen_name":"U"}}]}}`,
 		}},
 	}
-	sc := &platform.ServiceContext{
-		Browser: fb,
-		Now:     func() int64 { return testNow },
-		Logf:    func(string, ...any) {},
+	scOnce := &platform.ServiceContext{
+		Browser:  fbOnce,
+		Settings: settings,
+		Now:      func() int64 { return testNow },
+		Logf:     func(string, ...any) {},
 	}
-	res, err := channels(sc)[0].GetSource(platform.SourceInfo{"uid": "42"}).Fetch(context.Background())
+	res, err := channels(scOnce)[0].GetSource(platform.SourceInfo{"uid": "42"}).Fetch(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Items) != 1 || res.Items[0].Title != "浏览器动态" || fb.closed != 1 {
-		t.Errorf("browser fallback = %+v closed=%d", res, fb.closed)
+	if len(res.Items) != 1 || res.Items[0].Title != "浏览器动态" || fbOnce.closed != 1 {
+		t.Errorf("browser mode = %+v closed=%d", res, fbOnce.closed)
 	}
 
-	// 无凭证且无浏览器 → 登录提示
-	noAuth := &platform.ServiceContext{HTTP: platform.NewHostClient(), Now: func() int64 { return testNow }}
-	if _, err := channels(noAuth)[0].GetSource(platform.SourceInfo{"uid": "42"}).Fetch(context.Background()); err == nil ||
-		!strings.Contains(err.Error(), "登录态与密钥") {
-		t.Errorf("err = %v, want 登录提示", err)
+	fbSess := &fakeSessionBrowser{
+		fakeBrowser: &fakeBrowser{
+			responses: []platform.CapturedResponse{{
+				URL:  "https://weibo.com/ajax/statuses/mymblog?uid=42",
+				Body: `{"ok":1,"data":{"since_id":"s1","list":[{"idstr":"101","text_raw":"第一页动态","user":{"id":42,"screen_name":"U"}}]}}`,
+			}},
+			scrollQueue: [][]platform.CapturedResponse{{
+				{
+					URL:  "https://weibo.com/ajax/statuses/mymblog?uid=42&page=2&since_id=s1",
+					Body: `{"ok":1,"data":{"since_id":0,"list":[{"idstr":"102","text_raw":"第二页动态","user":{"id":42,"screen_name":"U"}}]}}`,
+				},
+			}},
+		},
+	}
+	scSess := &platform.ServiceContext{
+		Browser:  fbSess,
+		Settings: settings,
+		Now:      func() int64 { return testNow },
+		Logf:     func(string, ...any) {},
+	}
+	src := channels(scSess)[0].GetSource(platform.SourceInfo{"uid": "42", "sessionKey": "profile:wb-1"})
+	first, err := src.Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Items) != 1 || first.HasMore == nil || !*first.HasMore ||
+		first.Cursor == nil || *first.Cursor != "browser:1" {
+		t.Fatalf("first = %+v", first)
+	}
+	second, err := src.(platform.PageableSource).FetchMore(context.Background(), *first.Cursor, len(first.Items))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Items) != 1 || second.Items[0].ID != "weibo-102" ||
+		second.HasMore == nil || *second.HasMore || second.Cursor != nil {
+		t.Fatalf("second = %+v", second)
+	}
+	if len(fbSess.closedSessions) != 1 || fbSess.closedSessions[0] != "profile:wb-1" {
+		t.Fatalf("见底应关闭会话, closedSessions=%v", fbSess.closedSessions)
+	}
+}
+
+func TestWeiboVideoPlaybackListAndRetweetVideo(t *testing.T) {
+	p1 := mapWeiboPost("42", weiboPost{
+		IDStr: "7001",
+		TextRaw: "主贴视频",
+		PageInfo: []byte(`{
+			"type": "video",
+			"page_pic": {"url": "http://wx1.sinaimg.cn/vthumb.jpg"},
+			"media_info": {
+				"playback_list": [
+					{"play_info": {"url": "http://f.video.weibocdn.com/hevc.mp4", "video_decoder": "hevc"}},
+					{"play_info": {"url": "http://f.video.weibocdn.com/avc720.mp4", "video_decoder": "h264"}}
+				]
+			}
+		}`),
+	}, testNow)
+	if p1.HasVideo == nil || !*p1.HasVideo || p1.Video == nil || *p1.Video != "https://f.video.weibocdn.com/avc720.mp4" {
+		t.Fatalf("p1 video = %v", p1.Video)
+	}
+
+	p2 := mapWeiboPost("42", weiboPost{
+		IDStr:   "7002",
+		TextRaw: "转发一条视频微博",
+		RetweetedStatus: &weiboPost{
+			TextRaw: "原视频文案",
+			PageInfo: []byte(`{
+				"object_type": "video",
+				"page_pic": "http://wx2.sinaimg.cn/rtthumb.jpg",
+				"media_info": {"mp4_720p_mp4": "http://f.video.weibocdn.com/rt720.mp4"}
+			}`),
+		},
+	}, testNow)
+	if p2.HasVideo == nil || !*p2.HasVideo ||
+		p2.Video == nil || *p2.Video != "https://f.video.weibocdn.com/rt720.mp4" ||
+		p2.Thumbnail == nil || *p2.Thumbnail != "https://wx2.sinaimg.cn/rtthumb.jpg" {
+		t.Fatalf("p2 retweet video = %+v", p2)
 	}
 }

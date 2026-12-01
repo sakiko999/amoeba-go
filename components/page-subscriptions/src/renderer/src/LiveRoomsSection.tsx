@@ -20,26 +20,32 @@ import {
 interface LiveRoomsSectionProps {
   liveEntities: SubscribedEntity[];
   totalSubscribed: number;
+  refreshing: boolean;
   isDark: boolean;
   onPlay: (entity: SubscribedEntity) => void;
   onOpenProfile: (entity: SubscribedEntity) => void;
   onUnsubscribe: (entity: SubscribedEntity) => void;
+  onRefresh: () => void;
+  onSwitchToEntities: () => void;
 }
 
 export function LiveRoomsSection({
   liveEntities,
   totalSubscribed,
+  refreshing,
   isDark,
   onPlay,
   onOpenProfile,
   onUnsubscribe,
+  onRefresh,
+  onSwitchToEntities,
 }: LiveRoomsSectionProps): ReactElement {
   return (
     <section aria-label="正在直播的实体直播间" className="space-y-4">
       <SectionHeader
         eyebrow="On Air Now"
-        icon={<Radio className="size-4 text-red-500" />}
-        title="正在直播"
+        icon={<Radio className="size-4 text-red-500" aria-hidden="true" />}
+        title="直播间"
         count={liveEntities.length}
         description={
           liveEntities.length > 0
@@ -51,9 +57,22 @@ export function LiveRoomsSection({
       />
 
       {liveEntities.length === 0 ? (
-        <div className="flex items-center gap-3 rounded-2xl border border-dashed border-border/80 bg-card/50 px-5 py-6 text-xs text-muted-foreground">
-          <Radio className="size-4 shrink-0 text-muted-foreground/70" />
-          <span>暂时没有正在直播的订阅实体，可在下方查看全部订阅状态或点击「刷新状态」同步。</span>
+        <div className="flex flex-col items-start justify-between gap-4 rounded-2xl border border-dashed border-border/80 bg-card/55 px-5 py-6 sm:flex-row sm:items-center">
+          <div className="flex items-start gap-3 text-xs text-muted-foreground">
+            <Radio className="mt-0.5 size-4 shrink-0 text-muted-foreground/70" aria-hidden="true" />
+            <div className="space-y-1">
+              <p className="text-sm font-medium text-foreground">暂时没有正在直播的订阅主播</p>
+              <p>可刷新检测最新开播状态，或前往「订阅实体列表」查看全部关注对象。</p>
+            </div>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <Button type="button" size="sm" variant="outline" disabled={refreshing} onClick={onRefresh} className="h-8 rounded-xl text-xs">
+              刷新状态
+            </Button>
+            <Button type="button" size="sm" variant="secondary" onClick={onSwitchToEntities} className="h-8 rounded-xl text-xs">
+              查看订阅实体列表
+            </Button>
+          </div>
         </div>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">

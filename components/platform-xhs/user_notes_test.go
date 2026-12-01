@@ -155,3 +155,134 @@ func TestXhsUserNotesSSRFallbackAndLoginGate(t *testing.T) {
 		t.Errorf("err = %v, want ErrBrowserLoginRequired", err)
 	}
 }
+
+func makeXhsNotesJSON(prefix string, count int, hasMore bool) string {
+	var b strings.Builder
+	b.WriteString(`{"code":0,"data":{"has_more":`)
+	if hasMore {
+		b.WriteString("true")
+	} else {
+		b.WriteString("false")
+	}
+	b.WriteString(`,"notes":[`)
+	for i := range count {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, `{"note_id":"%s_%d","display_title":"笔记 %s-%d","cover":{"url_default":"https://sns-webpic.xhscdn.com/%s_%d.jpg"}}`,
+			prefix, i, prefix, i, prefix, i)
+	}
+	b.WriteString(`]}}`)
+	return b.String()
+}
+
+func TestXhsUserNotesSessionPaginationAndCloseOnEnd(t *testing.T) {
+	xhsNotesSessions = xhsSessionCache{m: map[string]*xhsNotesSession{}}
+	t.Cleanup(func() { xhsNotesSessions = xhsSessionCache{m: map[string]*xhsNotesSession{}} })
+
+	fb, page := newFakeSessionBrowser()
+	page.pageLogged = true
+	// 首屏返回 35 条（>30），第二页应零浏览器操作命中缓冲区；第三页触发滚动捕获并见底
+	page.navResponses = []platform.CapturedResponse{{
+		URL:  "https://edith.xiaohongshu.com/api/sns/web/v1/user_posted?num=35&cursor=",
+		Body: makeXhsNotesJSON("p1", 35, true),
+	}}
+	page.captureQueue = [][]platform.CapturedResponse{{
+		{
+			URL:  "https://edith.xiaohongshu.com/api/sns/web/v1/user_posted?num=30&cursor=c2",
+			Body: makeXhsNotesJSON("p2", 10, false),
+		},
+	}}
+
+	src := channels(testContext(fb))[0].GetSource(platform.SourceInfo{
+		"uid":        "u1",
+		"sessionKey": "profile:profile-1",
+	})
+	first, err := src.Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Items) != 30 || first.HasMore == nil || !*first.HasMore || first.Cursor == nil || *first.Cursor != "30" {
+		t.Fatalf("first = items:%d hasMore:%v cursor:%v", len(first.Items), first.HasMore, first.Cursor)
+	}
+	if len(fb.sessionCalls) != 1 {
+		t.Fatalf("sessionCalls = %d, want 1", len(fb.sessionCalls))
+	}
+
+	ps := src.(platform.PageableSource)
+	// 第二页直接切走缓存中剩余 5 条，不触达 DoSession
+	second, err := ps.FetchMore(context.Background(), *first.Cursor, len(first.Items))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Items) != 5 || second.HasMore == nil || !*second.HasMore || second.Cursor == nil || *second.Cursor != "35" {
+		t.Fatalf("second = items:%d hasMore:%v cursor:%v", len(second.Items), second.HasMore, second.Cursor)
+	}
+	if len(fb.sessionCalls) != 1 {
+		t.Fatalf("命中缓存不应再进 DoSession, sessionCalls=%d", len(fb.sessionCalls))
+	}
+
+	// 第三页触发滚动捕获最后 10 条（has_more=false），自动关闭会话
+	third, err := ps.FetchMore(context.Background(), *second.Cursor, 35)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(third.Items) != 10 || third.HasMore == nil || *third.HasMore || third.Cursor != nil {
+		t.Fatalf("third = items:%d hasMore:%v cursor:%v", len(third.Items), third.HasMore, third.Cursor)
+	}
+	if len(fb.sessionCalls) != 2 || len(fb.closedSessions) != 1 || fb.closedSessions[0] != "profile:profile-1" {
+		t.Fatalf("sessionCalls=%d closedSessions=%v", len(fb.sessionCalls), fb.closedSessions)
+	}
+}
+
+func TestXhsUserNotesSessionRecoversAfterEviction(t *testing.T) {
+	xhsNotesSessions = xhsSessionCache{m: map[string]*xhsNotesSession{}}
+	t.Cleanup(func() { xhsNotesSessions = xhsSessionCache{m: map[string]*xhsNotesSession{}} })
+
+	fb, page := newFakeSessionBrowser()
+	page.pageLogged = true
+	page.navQueue = [][]platform.CapturedResponse{
+		{{
+			URL:  "https://edith.xiaohongshu.com/api/sns/web/v1/user_posted?num=5&cursor=",
+			Body: makeXhsNotesJSON("init", 5, true),
+		}},
+		{{
+			URL:  "https://edith.xiaohongshu.com/api/sns/web/v1/user_posted?num=5&cursor=",
+			Body: makeXhsNotesJSON("init", 5, true),
+		}},
+	}
+	// 模拟会话 target 过期被关、新 target 停在 about:blank，翻页时应自动重导航再滚动
+	locChecks := 0
+	page.onLocation = func() any {
+		locChecks++
+		if locChecks == 1 {
+			return `{"origin":"null","pathname":"blank","scrollHeight":0}`
+		}
+		return `{"origin":"https://www.xiaohongshu.com","pathname":"/user/profile/u9","scrollHeight":1000}`
+	}
+	page.captureQueue = [][]platform.CapturedResponse{{
+		{
+			URL:  "https://edith.xiaohongshu.com/api/sns/web/v1/user_posted?num=5&cursor=next",
+			Body: makeXhsNotesJSON("more", 4, false),
+		},
+	}}
+
+	src := channels(testContext(fb))[0].GetSource(platform.SourceInfo{
+		"uid":        "u9",
+		"sessionKey": "profile:profile-9",
+	})
+	first, err := src.Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := src.(platform.PageableSource).FetchMore(context.Background(), *first.Cursor, len(first.Items))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Items) != 4 || second.HasMore == nil || *second.HasMore {
+		t.Fatalf("second = items:%d hasMore:%v", len(second.Items), second.HasMore)
+	}
+	if len(fb.closedSessions) != 1 {
+		t.Fatalf("见底应关闭会话, closedSessions=%v", fb.closedSessions)
+	}
+}

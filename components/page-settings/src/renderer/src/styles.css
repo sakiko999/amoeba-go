@@ -1,0 +1,12 @@
+@import "@demo/ui/theme.css";
+@source ".";
+@source "../../../../../web/ui/src";
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+body {
+  margin: 0;
+}

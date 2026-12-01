@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -135,7 +134,7 @@ func TestResolveStreamsV1CacheDateCookieAndMultiQuality(t *testing.T) {
 	defaultV1EncCache.invalidate("custom_did_1")
 	defer defaultV1EncCache.invalidate("custom_did_1")
 
-	creds := platform.NewCredentials(filepath.Join(t.TempDir(), "creds.json"))
+	creds := platform.NewCredentials(nil)
 	_ = creds.Set("douyu", "LTP0=ban; acf_auth=keep_auth; dy_auth=drop_dy; PHPSESSID=drop; dy_did=custom_did_1")
 	sc := &platform.ServiceContext{
 		HTTP:  platform.NewHostClient(),
@@ -296,7 +295,7 @@ func TestResolveLivePlayExplicitCookieOverridesCreds(t *testing.T) {
 	defaultV1EncCache.invalidate("explicit_did")
 	defer defaultV1EncCache.invalidate("explicit_did")
 
-	creds := platform.NewCredentials(filepath.Join(t.TempDir(), "creds.json"))
+	creds := platform.NewCredentials(nil)
 	_ = creds.Set("douyu", "acf_auth=default_auth; dy_did=default_did")
 	sc := &platform.ServiceContext{HTTP: platform.NewHostClient(), Creds: creds}
 	pb := newPlayback(sc)

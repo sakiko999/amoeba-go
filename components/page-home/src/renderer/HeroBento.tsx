@@ -16,6 +16,7 @@ import {
   BellRing,
   KeyRound,
   Search,
+  Settings,
   ShieldCheck,
   Sparkles,
   UserRound,
@@ -42,11 +43,13 @@ export function HomeTopRail({
   platformCount,
   credentials,
   hasCredentialsPage,
+  hasSettingsPage,
   onOpen,
 }: {
   platformCount: number;
   credentials: PlatformCredential[] | null;
   hasCredentialsPage: boolean;
+  hasSettingsPage: boolean;
   onOpen: (id: string) => void;
 }): ReactElement {
   const loggedInList = (credentials ?? []).filter((c) => c.loggedIn);
@@ -66,31 +69,43 @@ export function HomeTopRail({
         </span>
       </div>
 
-      {hasCredentialsPage && (
-        <button
-          type="button"
-          onClick={() => onOpen("credentials")}
-          className="inline-flex items-center gap-2 rounded-full border border-border/70 bg-card/80 px-3 py-1 text-xs text-muted-foreground shadow-2xs backdrop-blur-xs transition-colors hover:border-primary/45 hover:text-foreground"
-        >
-          <ShieldCheck className="size-3.5 text-primary" />
-          {credentials === null ? (
-            <span>账号与密钥管理</span>
-          ) : (
-            <>
-              <span className="tabular-nums">
-                已登录 {loggedInList.length}/{totalCreds}
-              </span>
-              {loggedInList.length > 0 && (
-                <span className="flex items-center gap-1 border-l border-border/70 pl-2">
-                  {loggedInList.slice(0, 4).map((item) => (
-                    <PlatformIcon key={item.id} namespace={item.id} />
-                  ))}
+      <div className="flex flex-wrap items-center gap-2">
+        {hasCredentialsPage && (
+          <button
+            type="button"
+            onClick={() => onOpen("credentials")}
+            className="inline-flex items-center gap-2 rounded-full border border-border/70 bg-card/80 px-3 py-1 text-xs text-muted-foreground shadow-2xs backdrop-blur-xs transition-colors hover:border-primary/45 hover:text-foreground"
+          >
+            <ShieldCheck className="size-3.5 text-primary" />
+            {credentials === null ? (
+              <span>账号与密钥管理</span>
+            ) : (
+              <>
+                <span className="tabular-nums">
+                  已登录 {loggedInList.length}/{totalCreds}
                 </span>
-              )}
-            </>
-          )}
-        </button>
-      )}
+                {loggedInList.length > 0 && (
+                  <span className="flex items-center gap-1 border-l border-border/70 pl-2">
+                    {loggedInList.slice(0, 4).map((item) => (
+                      <PlatformIcon key={item.id} namespace={item.id} />
+                    ))}
+                  </span>
+                )}
+              </>
+            )}
+          </button>
+        )}
+        {hasSettingsPage && (
+          <button
+            type="button"
+            onClick={() => onOpen("settings")}
+            className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-card/80 px-3 py-1 text-xs text-muted-foreground shadow-2xs backdrop-blur-xs transition-colors hover:border-primary/45 hover:text-foreground"
+          >
+            <Settings className="size-3.5 text-primary" />
+            <span>设置</span>
+          </button>
+        )}
+      </div>
     </div>
   );
 }

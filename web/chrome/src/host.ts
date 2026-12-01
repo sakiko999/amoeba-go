@@ -68,6 +68,9 @@ export function hostApi() {
     activateTab(instanceId: string): void {
       void callTabs("Activate", instanceId);
     },
+    createTab(kind: string): void {
+      void callTabs("Create", kind);
+    },
     /** “+” 与 tab 右键菜单由宿主原生弹出：44px 的 chrome 视口放不下 DOM 浮层 */
     openNewTabMenu(): void {
       void callTabs("PopupNewTabMenu");

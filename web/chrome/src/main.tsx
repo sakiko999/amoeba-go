@@ -14,7 +14,7 @@ import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type D
 import { SortableContext, arrayMove, horizontalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { restrictToHorizontalAxis, restrictToParentElement } from "@dnd-kit/modifiers";
 import { CSS } from "@dnd-kit/utilities";
-import { Bug, Moon, Plus, Sun, X } from "lucide-react";
+import { Bug, Moon, Plus, Settings, Sun, X } from "lucide-react";
 import { hostApi, type TabManifest, type TabSummary, type Theme } from "./host";
 import "./styles.css";
 
@@ -224,6 +224,16 @@ function App() {
         onClick={() => api.toggleTheme()}
       >
         {theme === "dark" ? <Sun size={14} aria-hidden="true" /> : <Moon size={14} aria-hidden="true" />}
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="h-7 w-7 shrink-0"
+        aria-label="打开设置"
+        title="设置"
+        onClick={() => api.createTab("settings")}
+      >
+        <Settings size={14} aria-hidden="true" />
       </Button>
       <Button
         variant="ghost"

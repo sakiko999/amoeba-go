@@ -36,13 +36,16 @@ type awemeDetailResp struct {
 }
 
 type awemeRaw struct {
-	AwemeID    string       `json:"aweme_id"`
-	Desc       string       `json:"desc"`
-	CreateTime int64        `json:"create_time"`
-	Duration   int64        `json:"duration"`
-	Author     *awemeAuthor `json:"author"`
-	Video      *awemeVideo  `json:"video"`
-	Statistics *awemeStats  `json:"statistics"`
+	AwemeID    string          `json:"aweme_id"`
+	AwemeType  int             `json:"aweme_type"`
+	Desc       string          `json:"desc"`
+	CreateTime int64           `json:"create_time"`
+	Duration   int64           `json:"duration"`
+	Author     *awemeAuthor    `json:"author"`
+	Video      *awemeVideo     `json:"video"`
+	Images     []awemeImageRaw `json:"images"`
+	Music      *awemeMusicRaw  `json:"music"`
+	Statistics *awemeStats     `json:"statistics"`
 }
 
 type awemeAuthor struct {
@@ -54,10 +57,26 @@ type awemeAuthor struct {
 type awemeStats struct {
 	DiggCount    int64 `json:"digg_count"`
 	CommentCount int64 `json:"comment_count"`
+	ShareCount   int64 `json:"share_count"`
+}
+
+type awemeImageRaw struct {
+	URLList []string    `json:"url_list"`
+	Width   int         `json:"width"`
+	Height  int         `json:"height"`
+	Video   *awemeVideo `json:"video"`
+}
+
+type awemeMusicRaw struct {
+	Title   string    `json:"title"`
+	Author  string    `json:"author"`
+	PlayURL *awemeURL `json:"play_url"`
 }
 
 type awemeVideo struct {
 	Duration     int64          `json:"duration"`
+	Width        int            `json:"width"`
+	Height       int            `json:"height"`
 	Cover        *awemeURL      `json:"cover"`
 	OriginCover  *awemeURL      `json:"origin_cover"`
 	DynamicCover *awemeURL      `json:"dynamic_cover"`
@@ -257,12 +276,15 @@ func resolveVideoStreams(ctx context.Context, sc *platform.ServiceContext, aweme
 	if cached := videoStreamCache.get(awemeID, sc.NowMs()); len(cached) > 0 {
 		return &platform.VideoPlayResult{Streams: cached}, nil
 	}
-	detail, err := fetchVideoDetailHTTP(ctx, sc, awemeID)
-	if err != nil && sc.Browser != nil {
-		if captured, capErr := captureVideoDetailInBrowser(ctx, sc, awemeID); capErr == nil {
-			detail = captured
-			err = nil
+	var detail awemeDetailResp
+	var err error
+	if douyinFetchMode(sc) == platform.FetchModeBrowser {
+		if sc.Browser == nil {
+			return nil, fmt.Errorf("%w: 抖音视频详情已设为浏览器载具方案", platform.ErrBrowserUnavailable)
 		}
+		detail, err = captureVideoDetailInBrowser(ctx, sc, awemeID)
+	} else {
+		detail, err = fetchVideoDetailHTTP(ctx, sc, awemeID)
 	}
 	if err != nil {
 		return nil, err

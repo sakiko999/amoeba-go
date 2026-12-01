@@ -9,3 +9,6 @@ export {
   MediaCover,
 } from "./MediaCard";
 export { PageHeader, PageShell, SectionHeader } from "./PageShell";
+export { SocialAudioBar } from "./SocialAudioBar";
+export { SocialDetailLayout } from "./SocialDetailLayout";
+export { SocialMediaStage, type SocialStageImage } from "./SocialMediaStage";

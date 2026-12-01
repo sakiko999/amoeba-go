@@ -90,6 +90,7 @@ type ThemeSource interface {
 	Background() string
 	ContentBackground() string
 	Foreground() string
+	Set(theme string) string
 	Toggle() string
 }
 
@@ -108,6 +109,8 @@ type Manager struct {
 	seq          int
 	// Logf 由宿主注入（缺省丢弃）
 	Logf func(format string, args ...any)
+	// OnProfileClose 在关闭个人主页 tab 或复用该 tab 切换目标时触发。
+	OnProfileClose func(instanceID string)
 }
 
 func NewManager(comps *registry.Manager, theme ThemeSource) *Manager {
@@ -256,12 +259,14 @@ func (m *Manager) debugTarget() string {
 	return ""
 }
 
-// autoplayPolicy 只为播放页放开自动播放，其余页面保持宿主默认策略。
+// autoplayPolicy 为播放页及包含视频/配乐的社交浏览页放开自动播放，其余页面保持宿主默认策略。
 func autoplayPolicy(kind string) mygo.Autoplay {
-	if kind == "player-h5" {
+	switch kind {
+	case "player-h5", "subscriptions", "profile":
 		return mygo.AutoplayAllow
+	default:
+		return mygo.AutoplayUserGesture
 	}
-	return mygo.AutoplayUserGesture
 }
 
 // backgroundThrottlingPolicy 只让播放页在后台继续跑；直播多开时后台 tab 也要持续拉流。
@@ -325,6 +330,9 @@ func (m *Manager) OpenProfile(title string, target profile.ProfileTarget) error 
 		e := m.entries[id]
 		if e.kind != "profile" || !canReuseProfileTab(e.profile, target) {
 			continue
+		}
+		if e.profile != nil && (e.profile.Platform != target.Platform || e.profile.UID != target.UID) {
+			m.notifyProfileClose(id)
 		}
 		target.InstanceID = id
 		e.profile = &target
@@ -427,7 +435,10 @@ func (m *Manager) Close(instanceID string) {
 	}
 	delete(m.entries, instanceID)
 	m.order = removeString(m.order, instanceID)
-	if !e.view.IsDestroyed() {
+	if e.kind == "profile" {
+		m.notifyProfileClose(instanceID)
+	}
+	if e.view != nil && !e.view.IsDestroyed() {
 		e.view.Destroy()
 	}
 	if m.active == instanceID {
@@ -436,8 +447,16 @@ func (m *Manager) Close(instanceID string) {
 			m.active = m.order[rest-1]
 		}
 	}
-	m.win.Invalidate()
+	if m.win != nil {
+		m.win.Invalidate()
+	}
 	m.emitChanged()
+}
+
+func (m *Manager) notifyProfileClose(instanceID string) {
+	if m.OnProfileClose != nil {
+		m.OnProfileClose(instanceID)
+	}
 }
 
 func (m *Manager) CloseOthers(instanceID string) {
@@ -489,7 +508,14 @@ func (m *Manager) Kinds() []Kind {
 	return kinds
 }
 
-func (m *Manager) ThemeInfo() ThemeInfo { return ThemeInfo{Theme: m.theme.Theme()} }
+func (m *Manager) Theme() string {
+	if m.theme == nil {
+		return "dark"
+	}
+	return m.theme.Theme()
+}
+
+func (m *Manager) ThemeInfo() ThemeInfo { return ThemeInfo{Theme: m.Theme()} }
 
 func (m *Manager) ChromeInfo() ChromeInfo {
 	return ChromeInfo{
@@ -519,10 +545,23 @@ func (m *Manager) Ping(instanceID, value string) (string, error) {
 	return fmt.Sprintf("pong:%s @ %s", value, e.kind), nil
 }
 
+// SetTheme 设置主题：持久化、窗口按钮明暗、全部 webview 底色、广播 host.state。
+func (m *Manager) SetTheme(theme string) {
+	next := m.theme.Set(theme)
+	m.syncTheme(next)
+}
+
 // ToggleTheme 切换主题：持久化、窗口按钮明暗、全部 webview 底色、广播 host.state。
 func (m *Manager) ToggleTheme() {
 	next := m.theme.Toggle()
+	m.syncTheme(next)
+}
+
+func (m *Manager) syncTheme(next string) {
 	ApplyThemeSource(next)
+	if m.win == nil {
+		return
+	}
 	m.applyTheme()
 	HostStateChanged.Emit(m.win, m.ThemeInfo())
 }

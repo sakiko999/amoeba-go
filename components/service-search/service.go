@@ -49,8 +49,16 @@ func platformTimeout(namespace string) time.Duration {
 const searchPageSize = 20
 
 type Service struct {
-	gw    *gateway.Gateway
-	cache *cache
+	gw         *gateway.Gateway
+	cache      *cache
+	mediaProxy *platform.MediaProxy
+}
+
+// AttachMediaProxy 注入宿主共享媒体代理，供搜索结果返回前实时包装防盗链图片地址。
+func AttachMediaProxy(s *Service, p *platform.MediaProxy) {
+	if s != nil {
+		s.mediaProxy = p
+	}
 }
 
 // NewService 返回页面绑定用的 Service 与参与拓扑激活的组件包装。
@@ -145,19 +153,20 @@ func (s *Service) Query(ctx context.Context, p QueryParams, groups *mygo.Channel
 	}
 	key := cacheKey(p)
 	if cached, ok := s.cache.get(key, time.Now()); ok {
+		wrapped := s.wrapResult(cached)
 		if emit != nil {
-			for _, g := range cached.Groups {
+			for _, g := range wrapped.Groups {
 				if emit(g) != nil {
 					break // 页面停听:缓存快照仍完整返回
 				}
 			}
 		}
-		return cached, nil
+		return wrapped, nil
 	}
 	sources := filterSources(s.sourcesOf(), p.Platforms)
 	result := s.run(ctx, p, sources, emit)
 	s.cache.store(key, result, time.Now())
-	return result, nil
+	return s.wrapResult(result), nil
 }
 
 func (s *Service) sourcesOf() []Source {
@@ -210,7 +219,7 @@ func (s *Service) run(ctx context.Context, p QueryParams, sources []Source, emit
 	}()
 	for item := range queue {
 		results[item.idx] = item.group
-		if emit != nil && emit(item.group) != nil {
+		if emit != nil && emit(s.wrapGroup(item.group)) != nil {
 			emit = nil // 页面停听:取消剩余平台并不再推送
 			cancel()
 		}
@@ -247,6 +256,27 @@ func (s *Service) queryOne(ctx context.Context, p QueryParams, src Source) Platf
 	}
 	group.ElapsedMS = time.Since(started).Milliseconds()
 	return group
+}
+
+func (s *Service) wrapGroup(g PlatformGroup) PlatformGroup {
+	if s.mediaProxy == nil || len(g.Items) == 0 {
+		return g
+	}
+	g.Items = s.mediaProxy.WrapItems(g.Items)
+	return g
+}
+
+func (s *Service) wrapResult(r Result) Result {
+	if s.mediaProxy == nil || len(r.Groups) == 0 {
+		return r
+	}
+	out := r
+	groups := make([]PlatformGroup, len(r.Groups))
+	for i, g := range r.Groups {
+		groups[i] = s.wrapGroup(g)
+	}
+	out.Groups = groups
+	return out
 }
 
 func classify(err error, op string) *GroupError {

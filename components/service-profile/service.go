@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"mygo-host/platform"
 )
@@ -54,7 +55,18 @@ type Opener interface {
 type Service struct {
 	opener   Opener
 	gw       platform.OpCaller
-	imgProxy *imageProxy
+	imgProxy *platform.MediaProxy
+	cache    platform.CacheStore
+	settings *platform.Settings
+	now      func() int64
+}
+
+// AttachCache 为个人主页服务注入统一 SQLite 缓存与配置中心（不挂为 *Service 导出方法以免干扰 BindAs）。
+func AttachCache(s *Service, store platform.CacheStore, cfg *platform.Settings) {
+	if s != nil {
+		s.cache = store
+		s.settings = cfg
+	}
 }
 
 // NewService 返回页面绑定用的 Service 与参与拓扑激活的组件包装。
@@ -63,7 +75,11 @@ func NewService(opener Opener) (*Service, platform.Service, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	s := &Service{opener: opener, imgProxy: newImageProxy()}
+	s := &Service{
+		opener:   opener,
+		imgProxy: platform.NewMediaProxy(),
+		now:      func() int64 { return time.Now().UnixMilli() },
+	}
 	return s, &component{s: s, m: m}, nil
 }
 
@@ -110,7 +126,7 @@ func (s *Service) Target(_ context.Context, instanceID string) (*ProfileTarget, 
 	if len(t.Sections) == 0 {
 		t.Sections = sectionsOf(t.Platform)
 	}
-	wrapped := s.imgProxy.wrapTarget(t)
+	wrapped := wrapTargetMedia(s.imgProxy, t)
 	return &wrapped, nil
 }
 
@@ -126,25 +142,50 @@ type VideosResult struct {
 	Total   *int            `json:"total,omitempty"`
 }
 
-// Videos 拉主页的视频/回看列表(平台渠道路由见 identity.go,游标原样透传)。
-func (s *Service) Videos(ctx context.Context, p VideosParams) (VideosResult, error) {
-	return s.fetchFeed(ctx, p, videosSource)
+// SessionKey 生成 profile tab 对应的浏览器载具会话标识。
+func SessionKey(instanceID string) string {
+	return "profile:" + strings.TrimSpace(instanceID)
 }
 
-// Social 拉主页的用户动态/图文笔记列表(bili / weibo / xhs)。
+// Videos 拉主页的视频/回看列表(平台渠道路由见 identity.go,游标原样透传)。
+func (s *Service) Videos(ctx context.Context, p VideosParams) (VideosResult, error) {
+	res, ns, err := s.fetchFeed(ctx, p, videosSource)
+	if err != nil {
+		return VideosResult{}, err
+	}
+	if ns == "douyin" {
+		res.Items = filterVideoFeedItems(res.Items)
+	}
+	return res, nil
+}
+
+// Social 拉主页的用户动态/图文笔记列表(bili / douyin / weibo / xhs)。
 func (s *Service) Social(ctx context.Context, p VideosParams) (VideosResult, error) {
-	return s.fetchFeed(ctx, p, socialSource)
+	res, _, err := s.fetchFeed(ctx, p, socialSource)
+	return res, err
+}
+
+func filterVideoFeedItems(items []platform.Item) []platform.Item {
+	out := make([]platform.Item, 0, len(items))
+	for _, it := range items {
+		if strings.HasPrefix(it.ID, "douyin:note:") ||
+			(it.Kind == platform.KindSocial && (it.HasVideo == nil || !*it.HasVideo)) {
+			continue
+		}
+		out = append(out, it)
+	}
+	return out
 }
 
 type sourceResolver func(ProfileTarget) (string, platform.SourceInfo, error)
 
-func (s *Service) fetchFeed(ctx context.Context, p VideosParams, resolve sourceResolver) (VideosResult, error) {
+func (s *Service) fetchFeed(ctx context.Context, p VideosParams, resolve sourceResolver) (VideosResult, string, error) {
 	target, ok := s.opener.ProfileTarget(p.InstanceID)
 	if !ok {
-		return VideosResult{}, errors.New("该 tab 没有个人主页目标")
+		return VideosResult{}, "", errors.New("该 tab 没有个人主页目标")
 	}
 	if s.gw == nil {
-		return VideosResult{}, errors.New("profile 未激活(缺网关调用面)")
+		return VideosResult{}, "", errors.New("profile 未激活(缺网关调用面)")
 	}
 	if target.UID == "" && target.RoomID != "" {
 		if uid := s.resolveUIDFromRoom(ctx, target); uid != "" {
@@ -153,28 +194,97 @@ func (s *Service) fetchFeed(ctx context.Context, p VideosParams, resolve sourceR
 	}
 	channel, info, err := resolve(target)
 	if err != nil {
-		return VideosResult{}, err
+		return VideosResult{}, "", err
+	}
+	cursor := strings.TrimSpace(p.Cursor)
+	cacheTTL := s.settings.FeedCacheTTL()
+	identity := firstNonEmpty(target.UID, target.RoomID)
+	cacheKey := FeedCacheKey(channel, identity)
+	entityKey := target.Platform + ":" + identity
+	if cursor == "" && s.cache != nil && cacheTTL > 0 && cacheKey != "" {
+		if cached, hit := ReadFeedCache(ctx, s.cache, cacheKey); hit {
+			return VideosResult{
+				Items:   s.imgProxy.WrapItems(cached.Items),
+				HasMore: cached.HasMore,
+				Cursor:  cached.Cursor,
+				Total:   cached.Total,
+			}, target.Platform, nil
+		}
+	}
+	fetchOne := func() (CachedFeedPage, error) {
+		raw, err := s.callProfileFetch(ctx, p.InstanceID, target.Platform, channel, info, cursor)
+		if err != nil {
+			return CachedFeedPage{}, err
+		}
+		page := CachedFeedPage{
+			Items:     raw.Items,
+			HasMore:   raw.HasMore,
+			Cursor:    raw.Cursor,
+			Total:     raw.Total,
+			FetchedAt: s.nowMs(),
+		}
+		if cursor == "" && s.cache != nil && cacheTTL > 0 && cacheKey != "" {
+			WriteFeedCache(ctx, s.cache, cacheKey, target.Platform, entityKey, page, cacheTTL)
+		}
+		return page, nil
+	}
+	var page CachedFeedPage
+	if cursor == "" && s.cache != nil && cacheTTL > 0 && cacheKey != "" {
+		page, err = DoFeedFetch(cacheKey, fetchOne)
+	} else {
+		page, err = fetchOne()
+	}
+	if err != nil {
+		return VideosResult{}, "", err
+	}
+	return VideosResult{
+		Items:   s.imgProxy.WrapItems(nonNilItems(page.Items)),
+		HasMore: page.HasMore,
+		Cursor:  page.Cursor,
+		Total:   page.Total,
+	}, target.Platform, nil
+}
+
+func (s *Service) callProfileFetch(
+	ctx context.Context,
+	instanceID, ns, channel string,
+	baseInfo platform.SourceInfo,
+	cursor string,
+) (VideosResult, error) {
+	info := platform.SourceInfo{}
+	for k, v := range baseInfo {
+		info[k] = v
+	}
+	if instanceID != "" && (ns == "xhs" || ns == "douyin" || ns == "weibo") {
+		info["sessionKey"] = SessionKey(instanceID)
 	}
 	payload := map[string]any{"channel": channel, "info": info}
-	if cursor := strings.TrimSpace(p.Cursor); cursor != "" {
+	if cursor != "" {
 		payload["cursor"] = cursor
 	}
 	params, err := json.Marshal(payload)
 	if err != nil {
 		return VideosResult{}, err
 	}
-	raw, err := s.gw.Call(ctx, target.Platform+".fetch", params)
+	raw, err := s.gw.Call(ctx, ns+".fetch", params)
 	if err != nil {
 		return VideosResult{}, err
 	}
 	switch v := raw.(type) {
 	case platform.FetchPage:
-		return VideosResult{Items: s.imgProxy.wrapItems(nonNilItems(v.Items)), HasMore: v.HasMore, Cursor: v.Cursor, Total: v.Total}, nil
+		return VideosResult{Items: nonNilItems(v.Items), HasMore: v.HasMore, Cursor: v.Cursor, Total: v.Total}, nil
 	case platform.FetchResult:
-		return VideosResult{Items: s.imgProxy.wrapItems(nonNilItems(v.Items)), HasMore: v.HasMore, Cursor: v.Cursor, Total: v.Total}, nil
+		return VideosResult{Items: nonNilItems(v.Items), HasMore: v.HasMore, Cursor: v.Cursor, Total: v.Total}, nil
 	default:
 		return VideosResult{}, fmt.Errorf("fetch 返回类型异常(%T)", raw)
 	}
+}
+
+func (s *Service) nowMs() int64 {
+	if s != nil && s.now != nil {
+		return s.now()
+	}
+	return time.Now().UnixMilli()
 }
 
 type SocialDetailParams struct {
@@ -188,106 +298,55 @@ func (s *Service) SocialDetail(ctx context.Context, p SocialDetailParams) (platf
 	if !ok {
 		return p.Item, errors.New("该 tab 没有个人主页目标")
 	}
-	var channel string
-	var info platform.SourceInfo
-	switch target.Platform {
-	case "xhs":
-		noteID := strings.TrimPrefix(p.Item.ID, "xhs-note-")
-		if noteID == "" || noteID == p.Item.ID {
-			noteID = firstGroup(xhsExploreIDRe, ptrString(p.Item.URL))
+	detailKey, cacheable := SocialDetailKey(target.Platform, p.Item)
+	detailTTL := s.settings.DetailCacheTTL()
+	if cacheable && s.cache != nil && detailTTL > 0 {
+		if entry, hit, err := s.cache.Get(ctx, detailKey); err == nil && hit {
+			var cached platform.Item
+			if json.Unmarshal(entry.Payload, &cached) == nil {
+				return s.imgProxy.WrapItem(cached), nil
+			}
 		}
-		if noteID == "" {
-			return s.imgProxy.wrapItem(p.Item), errors.New("缺少小红书笔记 ID")
+	}
+	enriched, err := FetchSocialDetail(ctx, s.gw, target.Platform, p.Item)
+	if err == nil && cacheable && s.cache != nil && detailTTL > 0 {
+		if raw, mErr := json.Marshal(enriched); mErr == nil {
+			nowMs := s.nowMs()
+			entityKey := target.Platform + ":" + firstNonEmpty(target.UID, target.RoomID)
+			_ = s.cache.Set(ctx, platform.CacheEntry{
+				Key:       detailKey,
+				Scope:     platform.CacheScopeDetail,
+				Platform:  target.Platform,
+				EntityKey: entityKey,
+				Payload:   raw,
+				FetchedAt: nowMs,
+				ExpiresAt: nowMs + detailTTL.Milliseconds(),
+			})
 		}
-		channel = "xhs:note_detail"
-		info = platform.SourceInfo{
-			"noteId":    noteID,
-			"url":       ptrString(p.Item.URL),
-			"xsecToken": ptrString(p.Item.XsecToken),
-		}
-	case "weibo":
-		id := firstGroup(weiboPostIDRe, ptrString(p.Item.URL))
-		if id == "" {
-			id = strings.TrimPrefix(p.Item.ID, "weibo-")
-		}
-		if id == "" {
-			return s.imgProxy.wrapItem(p.Item), errors.New("缺少微博动态 ID")
-		}
-		channel = "weibo:detail"
-		info = platform.SourceInfo{"id": id}
-	default:
-		return s.imgProxy.wrapItem(p.Item), nil
 	}
-	if s.gw == nil {
-		return s.imgProxy.wrapItem(p.Item), errors.New("profile 未激活(缺网关调用面)")
-	}
-	params, err := json.Marshal(map[string]any{"channel": channel, "info": info})
-	if err != nil {
-		return s.imgProxy.wrapItem(p.Item), err
-	}
-	raw, err := s.gw.Call(ctx, target.Platform+".fetch", params)
-	if err != nil {
-		return s.imgProxy.wrapItem(p.Item), err
-	}
-	items := itemsOfFetch(raw)
-	if len(items) == 0 {
-		return s.imgProxy.wrapItem(p.Item), errors.New("未获取到详情内容")
-	}
-	return s.imgProxy.wrapItem(mergeSocialDetail(p.Item, items[0])), nil
+	return s.imgProxy.WrapItem(enriched), err
 }
 
-func itemsOfFetch(raw any) []platform.Item {
-	switch v := raw.(type) {
-	case platform.FetchPage:
-		return v.Items
-	case platform.FetchResult:
-		return v.Items
-	default:
-		return nil
-	}
-}
-
-func mergeSocialDetail(base, detail platform.Item) platform.Item {
-	if detail.Title != "" {
-		base.Title = detail.Title
-	}
-	if detail.Content != nil && *detail.Content != "" {
-		base.Content = detail.Content
-	}
-	if detail.URL != nil && *detail.URL != "" {
-		base.URL = detail.URL
-	}
-	if detail.PublishedAt != nil && *detail.PublishedAt > 0 {
-		base.PublishedAt = detail.PublishedAt
-	}
-	if len(detail.Images) > 0 {
-		base.Images = detail.Images
-		if detail.Thumbnail != nil {
-			base.Thumbnail = detail.Thumbnail
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
 		}
 	}
-	if detail.HasVideo != nil {
-		base.HasVideo = detail.HasVideo
-	}
-	if detail.Video != nil && *detail.Video != "" {
-		base.Video = detail.Video
-	}
-	if detail.Likes != nil {
-		base.Likes = detail.Likes
-	}
-	if detail.Replies != nil {
-		base.Replies = detail.Replies
-	}
-	if detail.Reposts != nil {
-		base.Reposts = detail.Reposts
-	}
-	if detail.Author != nil && detail.Author.Name != "" {
-		base.Author = detail.Author
-	}
-	return base
+	return ""
 }
+
+const roomUIDCacheTTL = 24 * time.Hour
 
 func (s *Service) resolveUIDFromRoom(ctx context.Context, target ProfileTarget) string {
+	cacheKey := "room:uid:" + target.Platform + ":" + target.RoomID
+	if s.cache != nil {
+		if entry, hit, err := s.cache.Get(ctx, cacheKey); err == nil && hit {
+			if uid := strings.TrimSpace(string(entry.Payload)); uid != "" {
+				return uid
+			}
+		}
+	}
 	var channel string
 	switch target.Platform {
 	case "bili":
@@ -316,7 +375,20 @@ func (s *Service) resolveUIDFromRoom(ctx context.Context, target ProfileTarget) 
 		items = v.Items
 	}
 	if len(items) > 0 && items[0].Author != nil && items[0].Author.Handle != nil {
-		return strings.TrimSpace(*items[0].Author.Handle)
+		uid := strings.TrimSpace(*items[0].Author.Handle)
+		if uid != "" && s.cache != nil {
+			nowMs := s.nowMs()
+			_ = s.cache.Set(ctx, platform.CacheEntry{
+				Key:       cacheKey,
+				Scope:     platform.CacheScopeKV,
+				Platform:  target.Platform,
+				EntityKey: target.Platform + ":" + target.RoomID,
+				Payload:   []byte(uid),
+				FetchedAt: nowMs,
+				ExpiresAt: nowMs + roomUIDCacheTTL.Milliseconds(),
+			})
+		}
+		return uid
 	}
 	return ""
 }

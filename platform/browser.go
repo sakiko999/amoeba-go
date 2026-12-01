@@ -1,6 +1,7 @@
-// 浏览器载具执行面:由 components/service-browser.Router 实现(池化多实例,空闲实例
-// 回空页、最近一个常驻),经 ServiceContext.Browser 注入平台(与 JSRunner 同一
-// 注入形态)。接口只描述 CDP 语义,不依赖 mygo/WebView2。
+// 浏览器载具执行面:由 components/service-browser.Router 实现(按平台 profile 池化
+// 进程,短任务用完即关 target 释放页面资源,空闲进程保留热备一段时间后退出),
+// 经 ServiceContext.Browser 注入平台(与 JSRunner 同一注入形态)。接口只描述 CDP
+// 语义,不依赖 mygo/WebView2。
 
 package platform
 
@@ -27,16 +28,24 @@ var (
 
 // Browser 按 origin 隔离 page target:同 origin 的 Do 串行,跨 origin 并发。
 // 实现必须保证 fn 返回前,本 origin 的页面不会被另一个 Do 导航走。
-// 池化实现下 origin 映射到平台 profile,同平台任务天然独占一个实例。
+// 池化实现下 origin 映射到平台 profile,同平台多任务可共享同一载具进程。
 type Browser interface {
 	// Do 在 origin 对应的 page target 上独占执行 fn。载具实例即开即用,
-	// Do 返回后实例先冷却 1 秒;之后最近使用的实例常驻并回到空页,其余回收。
+	// 池化实现下短任务返回后立刻关闭自己的 page target 释放页面资源,
+	// 空闲载具进程热备一段时间后停止。
 	// ctx 取消时 fn 内的调用尽快返回,排队中的 Do 也响应 ctx。
 	// 注意:fn 执行期间持有本 origin 的不可重入锁,禁止在 fn 内对本 origin 调用
 	// Do/CloseTab(会永久死锁);需要关闭时在 Do 返回后再调用。
 	Do(ctx context.Context, origin string, fn func(BrowserPage) error) error
-	// CloseTab 关闭 origin 的 target;池化实现下 target 随任务实例销毁,为空操作。
+	// CloseTab 关闭 origin 的 target;若 Do 已随任务关闭则为空操作。
 	CloseTab(ctx context.Context, origin string) error
+}
+
+// BrowserSession 可选扩展接口:按会话 key 保活独立 page target(与短任务 Do
+// 共享同一平台载具进程但互不抢页、不互锁),用于依赖页面滚动状态的连续翻页。
+type BrowserSession interface {
+	DoSession(ctx context.Context, sessionKey, origin string, fn func(BrowserPage) error) error
+	CloseSession(ctx context.Context, sessionKey string) error
 }
 
 // BrowserPage 是 Do 内的页面句柄。只能在 fn 执行期间使用;fn 返回后句柄失效。

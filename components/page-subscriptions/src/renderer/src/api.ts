@@ -67,6 +67,71 @@ export interface PlatformGroup {
   elapsedMs: number;
 }
 
+export interface SocialImage {
+  url: string;
+  width?: number;
+  height?: number;
+  liveVideo?: string;
+}
+
+export interface SocialItem {
+  id: string;
+  sourceId: string;
+  kind: string;
+  title: string;
+  fetchedAt: number;
+  url?: string;
+  summary?: string;
+  content?: string;
+  thumbnail?: string;
+  poster?: string;
+  author?: { name: string; avatar?: string; handle?: string };
+  publishedAt?: number;
+  images?: SocialImage[];
+  likes?: number;
+  reposts?: number;
+  replies?: number;
+  video?: string;
+  hasVideo?: boolean;
+  isLongText?: boolean;
+  audio?: string;
+  audioTitle?: string;
+  xsecToken?: string;
+}
+
+export interface SocialEntry {
+  entityKey: string;
+  entityName: string;
+  entityAvatar?: string;
+  platform: string;
+  item: SocialItem;
+}
+
+export interface SocialSource {
+  entityKey: string;
+  platform: string;
+  name: string;
+  avatar?: string;
+  count: number;
+  hasMore: boolean;
+  cursor?: string;
+  error?: string;
+}
+
+export interface SocialFeedResult {
+  items: SocialEntry[];
+  sources: SocialSource[];
+  fetchedAt: number;
+  errors?: RefreshError[];
+}
+
+export interface SocialMoreResult {
+  entityKey: string;
+  items: SocialEntry[];
+  hasMore: boolean;
+  cursor?: string;
+}
+
 export const MANUAL_PLATFORMS = [
   { id: "bili", label: "B站", placeholder: "直播间号或 live.bilibili.com / space.bilibili.com 链接" },
   { id: "douyu", label: "斗鱼", placeholder: "房间号或 douyu.com/xxx 链接" },
@@ -98,6 +163,38 @@ function bridge(): NonNullable<Window["mygo"]> {
 
 export function supportsProfile(namespace: string): boolean {
   return PROFILE_PLATFORMS.has(namespace);
+}
+
+const SOCIAL_PLATFORMS = new Set(["bili", "douyin", "weibo", "xhs"]);
+
+export function supportsSocial(entity: SubscribedEntity): boolean {
+  return SOCIAL_PLATFORMS.has(entity.platform) && (entity.uid?.trim() ?? "") !== "";
+}
+
+export async function playSocialVideo(entry: SocialEntry): Promise<void> {
+  const url = entry.item.url ?? "";
+  if (url === "") return;
+  await bridge().call("Player.Play", {
+    namespace: entry.platform,
+    url,
+    title: entry.item.title,
+    kind: "video",
+  });
+}
+
+/** 瀑布流封面宽高比下限（宽/高），防止超长截图/拼图将单列拉得过长。 */
+export const MIN_COVER_RATIO = 0.66;
+
+export function socialRatio(img?: SocialImage): number {
+  const ratio =
+    img?.width !== undefined && img.width > 0 && img.height !== undefined && img.height > 0
+      ? img.width / img.height
+      : 4 / 5;
+  return Math.max(ratio, MIN_COVER_RATIO);
+}
+
+export function socialEntryKey(entry: SocialEntry): string {
+  return `${entry.entityKey}:${entry.item.id}`;
 }
 
 export function resolveAccent(namespace: string, isDark: boolean): string {
@@ -225,4 +322,43 @@ export function formatTime(ts?: number): string {
     minute: "2-digit",
     second: "2-digit",
   });
+}
+
+export function formatRelativeTime(ms?: number): string {
+  if (ms === undefined || ms <= 0) return "";
+  const diff = Date.now() - ms;
+  const min = 60_000;
+  const hour = 60 * min;
+  const day = 24 * hour;
+  if (diff < min) return "刚刚";
+  if (diff < hour) return `${Math.max(1, Math.floor(diff / min))} 分钟前`;
+  if (diff < day) return `${Math.floor(diff / hour)} 小时前`;
+  if (diff < 2 * day) return "昨天";
+  if (diff < 30 * day) return `${Math.floor(diff / day)} 天前`;
+  const d = new Date(ms);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const dayNum = String(d.getDate()).padStart(2, "0");
+  return y === new Date().getFullYear() ? `${m}-${dayNum}` : `${y}-${m}-${dayNum}`;
+}
+
+export async function fetchSocialFeed(force = false, entityKeys?: string[]): Promise<SocialFeedResult> {
+  return (await bridge().call("Subscriptions.SocialFeed", {
+    force,
+    ...(entityKeys && entityKeys.length > 0 ? { entityKeys } : {}),
+  })) as SocialFeedResult;
+}
+
+export async function fetchSocialMore(entityKey: string, cursor: string): Promise<SocialMoreResult> {
+  return (await bridge().call("Subscriptions.SocialMore", {
+    entityKey,
+    cursor,
+  })) as SocialMoreResult;
+}
+
+export async function fetchSocialDetail(platform: string, item: SocialItem): Promise<SocialItem> {
+  return (await bridge().call("Subscriptions.SocialDetail", {
+    platform,
+    item,
+  })) as SocialItem;
 }

@@ -23,14 +23,18 @@ type Ops map[string]Op
 
 // ServiceContext 平台 activate 期可用的宿主能力(全部由宿主注入)。
 type ServiceContext struct {
-	Logf  func(format string, args ...any)
-	HTTP  *HostClient
-	Cache *Cache // 可为 nil(metadata 平台缺省直连)
-	Creds *Credentials
+	Logf       func(format string, args ...any)
+	HTTP       *HostClient
+	Storage    SQLStore   // 可为 nil(统一 SQLite 持久化底座)
+	Cache      *Cache     // 可为 nil(metadata 平台缺省直连)
+	CacheStore CacheStore // 可为 nil(统一 SQLite 持久化缓存底层)
+	Creds      *Credentials
 	JS    JSRunner // 可为 ErrJSRunnerUnavailable 的实现(签名平台降级报错)
 	// Browser 浏览器载具执行面;可为 nil(非 Windows / 测试)。平台使用前必须判空。
 	Browser Browser
-	Now     func() int64
+	// Settings 统一配置中心;可为 nil(单测未注入时自动使用默认配置)。
+	Settings *Settings
+	Now      func() int64
 }
 
 // Log 缺省丢弃日志。

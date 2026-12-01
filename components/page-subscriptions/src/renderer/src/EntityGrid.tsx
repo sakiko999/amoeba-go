@@ -18,32 +18,78 @@ import {
   type SubscribedEntity,
 } from "./api";
 
+export type EntityStatusFilter = "all" | "live" | "offline" | "other";
+
+export interface EntityStatusCounts {
+  all: number;
+  live: number;
+  offline: number;
+  other: number;
+}
+
 interface EntityGridProps {
   entities: SubscribedEntity[];
+  statusFilter: EntityStatusFilter;
+  counts: EntityStatusCounts;
   isDark: boolean;
   refreshingKey: string | null;
+  onStatusFilterChange: (next: EntityStatusFilter) => void;
   onPlay: (entity: SubscribedEntity) => void;
   onOpenProfile: (entity: SubscribedEntity) => void;
   onRefreshOne: (entity: SubscribedEntity) => void;
   onUnsubscribe: (entity: SubscribedEntity) => void;
 }
 
+const STATUS_PILLS: { id: EntityStatusFilter; label: string }[] = [
+  { id: "all", label: "全部" },
+  { id: "live", label: "正在直播" },
+  { id: "offline", label: "未开播" },
+  { id: "other", label: "仅关注" },
+];
+
 export function EntityGrid({
   entities,
+  statusFilter,
+  counts,
   isDark,
   refreshingKey,
+  onStatusFilterChange,
   onPlay,
   onOpenProfile,
   onRefreshOne,
   onUnsubscribe,
 }: EntityGridProps): ReactElement {
   return (
-    <section aria-label="已订阅实体状态" className="space-y-4">
+    <section aria-label="订阅实体列表" className="space-y-4">
       <SectionHeader
         eyebrow="All Subscriptions"
-        title="全部订阅实体状态"
+        title="订阅实体列表"
         count={entities.length}
-        description="支持按单条刷新状态、查看主页或移除订阅"
+        description="支持单条检测状态、查看主页或移除订阅"
+        action={
+          <fieldset aria-label="按开播状态筛选" className="m-0 flex flex-wrap items-center gap-1.5 border-0 p-0">
+            {STATUS_PILLS.map((pill) => {
+              const active = statusFilter === pill.id;
+              return (
+                <button
+                  key={pill.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onStatusFilterChange(pill.id)}
+                  className={
+                    "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-primary " +
+                    (active
+                      ? "border-primary/50 bg-primary/12 font-semibold text-foreground"
+                      : "border-border/80 bg-card/80 text-muted-foreground hover:text-foreground")
+                  }
+                >
+                  <span>{pill.label}</span>
+                  <span className="text-[11px] opacity-75 tabular-nums">{counts[pill.id]}</span>
+                </button>
+              );
+            })}
+          </fieldset>
+        }
       />
 
       {entities.length === 0 ? (
@@ -51,7 +97,7 @@ export function EntityGrid({
           当前筛选条件下没有匹配的订阅实体
         </div>
       ) : (
-        <div className="grid gap-3.5 md:grid-cols-2">
+        <div className="grid gap-3.5 md:grid-cols-2 xl:grid-cols-3">
           {entities.map((entity) => (
             <EntityStatusCard
               key={entity.key}

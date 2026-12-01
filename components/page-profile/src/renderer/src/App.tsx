@@ -43,8 +43,8 @@ function resolveSections(t: ProfileTarget): ProfileSectionKind[] {
   if (t.sections !== undefined && t.sections.length > 0) return t.sections;
   switch (t.platform) {
     case "bili":
-      return ["live", "video", "social"];
     case "douyin":
+      return ["live", "video", "social"];
     case "douyu":
     case "twitch":
     case "youtube":

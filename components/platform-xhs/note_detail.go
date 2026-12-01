@@ -207,12 +207,25 @@ func extractDetailCard(noteID string, card map[string]any) *xhsNoteDetail {
 
 func extractStreamMasterURL(streamRaw any) string {
 	stream, _ := streamRaw.(map[string]any)
-	h264, _ := stream["h264"].([]any)
-	if len(h264) == 0 {
-		return ""
+	for _, codec := range []string{"h264", "h265"} {
+		list, _ := stream[codec].([]any)
+		for _, item := range list {
+			entry, _ := item.(map[string]any)
+			if entry == nil {
+				continue
+			}
+			if u := toHTTPS(strings.TrimSpace(jsText(coalesce(entry, "master_url", "masterUrl")))); u != "" {
+				return u
+			}
+			backups, _ := coalesce(entry, "backup_urls", "backupUrls").([]any)
+			for _, b := range backups {
+				if bu := toHTTPS(strings.TrimSpace(jsText(b))); bu != "" {
+					return bu
+				}
+			}
+		}
 	}
-	first, _ := h264[0].(map[string]any)
-	return toHTTPS(strings.TrimSpace(jsText(coalesce(first, "master_url", "masterUrl"))))
+	return ""
 }
 
 func readStateNoteDetail(ctx context.Context, page platform.BrowserPage) (*xhsNoteDetail, error) {

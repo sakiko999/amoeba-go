@@ -74,6 +74,11 @@ type fakePage struct {
 	clickResponses  []platform.CapturedResponse
 	clickCaptureErr error
 	clicked         bool
+
+	onLocation   func() any
+	onScroll     func() any
+	navQueue     [][]platform.CapturedResponse
+	captureQueue [][]platform.CapturedResponse
 }
 
 func (p *fakePage) record(label string) { p.browser.calls = append(p.browser.calls, label) }
@@ -116,6 +121,16 @@ func (p *fakePage) Evaluate(ctx context.Context, expression string) (any, error)
 	case clickUserTabExpr:
 		p.clicked = true
 		return true, p.clickErr
+	case pageLocationExpr:
+		if p.onLocation != nil {
+			return p.onLocation(), nil
+		}
+		return `{"origin":"https://www.xiaohongshu.com","pathname":"/user/profile/u1","scrollHeight":1200}`, nil
+	case scrollStepExpr:
+		if p.onScroll != nil {
+			return p.onScroll(), nil
+		}
+		return float64(2400), nil
 	}
 	return nil, fmt.Errorf("fake: 未预期的表达式 %q", expression)
 }
@@ -133,6 +148,11 @@ func (p *fakePage) CaptureNavigate(ctx context.Context, rawURL string, match fun
 	p.record("CaptureNavigate")
 	p.navCaptureURL, p.navMatch = rawURL, match
 	p.navIdle, p.navTimeout = idle, timeout
+	if len(p.navQueue) > 0 {
+		out := p.navQueue[0]
+		p.navQueue = p.navQueue[1:]
+		return out, p.navErr
+	}
 	return p.navResponses, p.navErr
 }
 
@@ -143,6 +163,11 @@ func (p *fakePage) Capture(ctx context.Context, trigger func() error, match func
 	p.clickIdle, p.clickTimeout = idle, timeout
 	if err := trigger(); err != nil {
 		return p.clickResponses, err
+	}
+	if len(p.captureQueue) > 0 {
+		out := p.captureQueue[0]
+		p.captureQueue = p.captureQueue[1:]
+		return out, p.clickCaptureErr
 	}
 	return p.clickResponses, p.clickCaptureErr
 }
@@ -169,13 +194,44 @@ func expressionLabel(expression string) string {
 		return "NoteDetailState"
 	case clickUserTabExpr:
 		return "Click"
+	case pageLocationExpr:
+		return "Location"
+	case scrollStepExpr:
+		return "Scroll"
 	}
 	return "Unknown"
 }
 
+type fakeSessionBrowser struct {
+	*fakeBrowser
+	sessionCalls   []string
+	closedSessions []string
+}
+
+func newFakeSessionBrowser() (*fakeSessionBrowser, *fakePage) {
+	fb, page := newFakeBrowser()
+	return &fakeSessionBrowser{fakeBrowser: fb}, page
+}
+
+func (b *fakeSessionBrowser) DoSession(_ context.Context, sessionKey, origin string, fn func(platform.BrowserPage) error) error {
+	b.sessionCalls = append(b.sessionCalls, sessionKey)
+	b.calls = append(b.calls, "DoSession:"+sessionKey+":"+origin)
+	if b.doErr != nil {
+		return b.doErr
+	}
+	return fn(b.page)
+}
+
+func (b *fakeSessionBrowser) CloseSession(_ context.Context, sessionKey string) error {
+	b.closedSessions = append(b.closedSessions, sessionKey)
+	b.calls = append(b.calls, "CloseSession:"+sessionKey)
+	return b.closeErr
+}
+
 var (
-	_ platform.Browser     = (*fakeBrowser)(nil)
-	_ platform.BrowserPage = (*fakePage)(nil)
+	_ platform.Browser        = (*fakeBrowser)(nil)
+	_ platform.BrowserSession = (*fakeSessionBrowser)(nil)
+	_ platform.BrowserPage    = (*fakePage)(nil)
 )
 
 func testContext(browser platform.Browser) *platform.ServiceContext {

@@ -53,7 +53,7 @@ type weiboPost struct {
 	PicIDs          []string        `json:"pic_ids"`
 	PicInfos        json.RawMessage `json:"pic_infos"`
 	User            *weiboPostUser  `json:"user"`
-	PageInfo        *weiboPageInfo  `json:"page_info"`
+	PageInfo        json.RawMessage `json:"page_info"`
 	RetweetedStatus *weiboPost      `json:"retweeted_status"`
 }
 
@@ -69,7 +69,7 @@ type weiboPicInfo struct {
 	Large    *weiboPicVariant `json:"large"`
 	Original *weiboPicVariant `json:"original"`
 	Bmiddle  *weiboPicVariant `json:"bmiddle"`
-	Video    string           `json:"video"`
+	Video    any              `json:"video"`
 }
 
 type weiboPicVariant struct {
@@ -78,10 +78,10 @@ type weiboPicVariant struct {
 	Height any    `json:"height"`
 }
 
-// page_pic / media_info 在转发或外链卡片中可能为字符串或空数组 []，按动态类型容错解析。
+// page_info / page_pic / media_info 在转发或外链卡片中可能返回数字或空数组 []，按动态类型容错解析。
 type weiboPageInfo struct {
-	ObjectType string          `json:"object_type"`
-	Type       string          `json:"type"`
+	ObjectType any             `json:"object_type"`
+	Type       any             `json:"type"`
 	PagePic    any             `json:"page_pic"`
 	MediaInfo  json.RawMessage `json:"media_info"`
 }
@@ -102,12 +102,24 @@ func (c *userFeedChannelDef) SourceInfoTpl() []platform.SourceInfoField {
 }
 func (c *userFeedChannelDef) DefaultInfo() platform.SourceInfo { return nil }
 func (c *userFeedChannelDef) GetSource(info platform.SourceInfo) platform.DataSource {
-	return &userFeedSource{sc: c.sc, uid: strings.TrimSpace(info["uid"])}
+	return &userFeedSource{
+		sc:         c.sc,
+		uid:        strings.TrimSpace(info["uid"]),
+		sessionKey: strings.TrimSpace(info["sessionKey"]),
+	}
 }
 
 type userFeedSource struct {
-	sc  *platform.ServiceContext
-	uid string
+	sc         *platform.ServiceContext
+	uid        string
+	sessionKey string
+}
+
+func weiboFetchMode(sc *platform.ServiceContext) platform.FetchMode {
+	if sc == nil {
+		return platform.FetchModeHTTP
+	}
+	return sc.Settings.PlatformFetchMode("weibo", platform.FetchModeHTTP)
 }
 
 func (s *userFeedSource) Fetch(ctx context.Context) (platform.FetchResult, error) {
@@ -126,15 +138,57 @@ func (s *userFeedSource) FetchMore(ctx context.Context, cursor string, _ int) (p
 	if s.uid == "" {
 		return platform.FetchPage{}, errors.New("weibo:user 需要 uid")
 	}
+	cursor = strings.TrimSpace(cursor)
+	if weiboFetchMode(s.sc) == platform.FetchModeBrowser {
+		return s.fetchMoreBrowser(ctx, cursor)
+	}
+	if strings.HasPrefix(cursor, weiboBrowserCursorPrefix) {
+		return platform.FetchPage{}, errors.New("微博当前已设为 HTTP 方案，请刷新主页重新加载")
+	}
 	pageNum, sinceID := parseWeiboCursor(cursor)
-	data, err := fetchWeiboUserFeed(ctx, s.sc, s.uid, pageNum, sinceID)
+	data, err := fetchWeiboUserFeedHTTP(ctx, s.sc, s.uid, pageNum, sinceID)
 	if err != nil {
 		return platform.FetchPage{}, err
 	}
-	fetchedAt := s.sc.NowMs()
+	return mapWeiboFeedPage(s.sc, s.uid, pageNum, data), nil
+}
+
+func (s *userFeedSource) fetchMoreBrowser(ctx context.Context, cursor string) (platform.FetchPage, error) {
+	if s.sc.Browser == nil {
+		return platform.FetchPage{}, fmt.Errorf("%w: 微博当前已设为浏览器载具方案", platform.ErrBrowserUnavailable)
+	}
+	if strings.HasPrefix(cursor, weiboBrowserCursorPrefix) {
+		bs, ok := s.sc.Browser.(platform.BrowserSession)
+		if !ok {
+			return platform.FetchPage{}, fmt.Errorf("%w: 当前浏览器载具不支持会话滚动翻页", platform.ErrBrowserUnavailable)
+		}
+		startIdx, err := strconv.Atoi(strings.TrimPrefix(cursor, weiboBrowserCursorPrefix))
+		if err != nil || startIdx < 0 {
+			startIdx = 0
+		}
+		key := s.sessionKey
+		if key == "" {
+			key = "weibo:user:" + s.uid
+		}
+		return fetchMoreWeiboPostsSession(ctx, s.sc, bs, key, s.uid, startIdx)
+	}
+	if s.sessionKey != "" {
+		if bs, ok := s.sc.Browser.(platform.BrowserSession); ok {
+			return captureWeiboPostsSession(ctx, s.sc, bs, s.sessionKey, s.uid)
+		}
+	}
+	data, err := captureWeiboPostsInBrowser(ctx, s.sc, s.uid)
+	if err != nil {
+		return platform.FetchPage{}, err
+	}
+	return mapWeiboFeedPage(s.sc, s.uid, 1, data), nil
+}
+
+func mapWeiboFeedPage(sc *platform.ServiceContext, uid string, pageNum int, data *weiboFeedData) platform.FetchPage {
+	fetchedAt := sc.NowMs()
 	items := make([]platform.Item, 0, len(data.List))
 	for _, post := range data.List {
-		items = append(items, mapWeiboPost(s.uid, post, fetchedAt))
+		items = append(items, mapWeiboPost(uid, post, fetchedAt))
 	}
 	nextSince := strings.TrimSpace(platform.JSString(data.SinceID))
 	if nextSince == "0" {
@@ -145,7 +199,7 @@ func (s *userFeedSource) FetchMore(ctx context.Context, cursor string, _ int) (p
 	if hasMore {
 		res.Cursor = platform.Str(fmt.Sprintf("%d:%s", pageNum+1, nextSince))
 	}
-	return res, nil
+	return res
 }
 
 func parseWeiboCursor(cursor string) (int, string) {
@@ -160,37 +214,23 @@ func parseWeiboCursor(cursor string) (int, string) {
 	return n, strings.TrimSpace(sinceID)
 }
 
-func fetchWeiboUserFeed(ctx context.Context, sc *platform.ServiceContext, uid string, pageNum int, sinceID string) (*weiboFeedData, error) {
+func fetchWeiboUserFeedHTTP(ctx context.Context, sc *platform.ServiceContext, uid string, pageNum int, sinceID string) (*weiboFeedData, error) {
 	var baseCookie string
 	if sc.Creds != nil {
 		baseCookie, _ = sc.Creds.ResolveCookie(nil, "weibo")
 	}
-	var httpErr error
-	if baseCookie != "" && sc.HTTP != nil {
-		data, riskRetry, err := fetchWeiboPostsHTTP(ctx, sc, uid, pageNum, sinceID, baseCookie)
-		if err != nil && riskRetry {
-			invalidateWebSession(baseCookie)
-			data, _, err = fetchWeiboPostsHTTP(ctx, sc, uid, pageNum, sinceID, baseCookie)
-		}
-		if err == nil {
-			return data, nil
-		}
-		httpErr = err
-		if pageNum > 1 || sc.Browser == nil {
-			return nil, fmt.Errorf("微博动态加载失败（%w）：如凭证过期请到「登录态与密钥」重新扫码登录", err)
-		}
+	if baseCookie == "" || sc.HTTP == nil {
+		return nil, errors.New("微博动态需要登录态：请到「登录态与密钥」页扫码登录微博（dev 模式需加 -anon=false）")
 	}
-	if pageNum == 1 && sc.Browser != nil {
-		if data, err := captureWeiboPostsInBrowser(ctx, sc, uid); err == nil {
-			return data, nil
-		} else if httpErr == nil {
-			httpErr = err
-		}
+	data, riskRetry, err := fetchWeiboPostsHTTP(ctx, sc, uid, pageNum, sinceID, baseCookie)
+	if err != nil && riskRetry {
+		invalidateWebSession(baseCookie)
+		data, _, err = fetchWeiboPostsHTTP(ctx, sc, uid, pageNum, sinceID, baseCookie)
 	}
-	if httpErr != nil {
-		return nil, fmt.Errorf("微博动态加载失败（%w）：如凭证过期请到「登录态与密钥」重新扫码登录", httpErr)
+	if err != nil {
+		return nil, fmt.Errorf("微博动态加载失败（%w）：如凭证过期请到「登录态与密钥」重新扫码登录", err)
 	}
-	return nil, errors.New("微博动态需要登录态：请到「登录态与密钥」页扫码登录微博（dev 模式需加 -anon=false）")
+	return data, nil
 }
 
 func fetchWeiboPostsHTTP(ctx context.Context, sc *platform.ServiceContext, uid string, pageNum int, sinceID, baseCookie string) (*weiboFeedData, bool, error) {
@@ -292,13 +332,16 @@ func mapWeiboPost(profileUID string, p weiboPost, fetchedAt int64) platform.Item
 		link = weiboWebOrigin + "/" + uid + "/" + p.MblogID
 	}
 	item := platform.Item{
-		ID:        "weibo-" + idStr,
-		SourceID:  weiboUserChannelKey,
-		Kind:      platform.KindSocial,
-		Title:     title,
-		URL:       platform.Str(link),
-		Content:   platform.StrOmit(strings.TrimSpace(content)),
-		FetchedAt: fetchedAt,
+		ID:         "weibo-" + idStr,
+		SourceID:   weiboUserChannelKey,
+		Kind:       platform.KindSocial,
+		Title:      title,
+		URL:        platform.Str(link),
+		Content:    platform.StrOmit(strings.TrimSpace(content)),
+		FetchedAt:  fetchedAt,
+	}
+	if p.IsLongText || (p.RetweetedStatus != nil && p.RetweetedStatus.IsLongText) {
+		item.IsLongText = platform.Bool(true)
 	}
 	if t, err := time.Parse(time.RubyDate, p.CreatedAt); err == nil {
 		item.PublishedAt = platform.Int64(t.UnixMilli())
@@ -307,11 +350,11 @@ func mapWeiboPost(profileUID string, p weiboPost, fetchedAt int64) platform.Item
 		item.Images = imgs
 		item.Thumbnail = platform.Str(imgs[0].URL)
 	}
-	if p.PageInfo != nil && (p.PageInfo.Type == "video" || p.PageInfo.ObjectType == "video") {
+	if pi := videoPageInfoOf(p); pi != nil {
 		item.HasVideo = platform.Bool(true)
-		item.Video = platform.StrOmit(mediaStreamURL(p.PageInfo.MediaInfo))
+		item.Video = platform.StrOmit(mediaStreamURL(pi.MediaInfo))
 		if item.Thumbnail == nil {
-			item.Thumbnail = platform.StrOmit(pagePicURL(p.PageInfo.PagePic))
+			item.Thumbnail = platform.StrOmit(pagePicURL(pi.PagePic))
 		}
 	}
 	if n, ok := positiveInt(p.AttitudesCount); ok {
@@ -356,7 +399,8 @@ func extractWeiboImages(p weiboPost) []platform.SocialImage {
 		if u == "" {
 			continue
 		}
-		img := platform.SocialImage{URL: u, LiveVideo: platform.StrOmit(toHTTPS(info.Video))}
+		liveVideo, _ := info.Video.(string)
+		img := platform.SocialImage{URL: u, LiveVideo: platform.StrOmit(toHTTPS(liveVideo))}
 		if w, ok := positiveInt(variant.Width); ok {
 			img.Width = platform.Int(w)
 		}
@@ -425,18 +469,79 @@ func pagePicURL(v any) string {
 	}
 }
 
+func videoPageInfoOf(p weiboPost) *weiboPageInfo {
+	for _, candidate := range []json.RawMessage{p.PageInfo} {
+		if pi := parseVideoPageInfo(candidate); pi != nil {
+			return pi
+		}
+	}
+	if p.RetweetedStatus != nil {
+		if pi := parseVideoPageInfo(p.RetweetedStatus.PageInfo); pi != nil {
+			return pi
+		}
+	}
+	return nil
+}
+
+func parseVideoPageInfo(raw json.RawMessage) *weiboPageInfo {
+	pi := parsePageInfo(raw)
+	if pi == nil {
+		return nil
+	}
+	if platform.JSString(pi.Type) == "video" || platform.JSString(pi.ObjectType) == "video" {
+		return pi
+	}
+	return nil
+}
+
 func mediaStreamURL(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
 	}
 	var m struct {
-		StreamURL   string `json:"stream_url"`
-		StreamURLHD string `json:"stream_url_hd"`
+		MP4720p      string `json:"mp4_720p_mp4"`
+		MP4HD        string `json:"mp4_hd_url"`
+		StreamURL    string `json:"stream_url"`
+		StreamURLHD  string `json:"stream_url_hd"`
+		MP4SD        string `json:"mp4_sd_url"`
+		PlaybackList []struct {
+			PlayInfo struct {
+				URL       string `json:"url"`
+				Mime      string `json:"mime"`
+				VideoCodec string `json:"video_decoder"`
+			} `json:"play_info"`
+		} `json:"playback_list"`
 	}
 	if json.Unmarshal(raw, &m) != nil {
 		return ""
 	}
-	return toHTTPS(firstNonEmpty(m.StreamURLHD, m.StreamURL))
+	if u := firstNonEmpty(m.MP4720p, m.MP4HD, m.StreamURLHD, m.StreamURL, m.MP4SD); u != "" {
+		return toHTTPS(u)
+	}
+	for _, entry := range m.PlaybackList {
+		u := strings.TrimSpace(entry.PlayInfo.URL)
+		codec := strings.ToLower(entry.PlayInfo.VideoCodec)
+		if u != "" && !strings.Contains(codec, "hevc") && !strings.Contains(codec, "265") {
+			return toHTTPS(u)
+		}
+	}
+	for _, entry := range m.PlaybackList {
+		if u := strings.TrimSpace(entry.PlayInfo.URL); u != "" {
+			return toHTTPS(u)
+		}
+	}
+	return ""
+}
+
+func parsePageInfo(raw json.RawMessage) *weiboPageInfo {
+	if len(raw) == 0 {
+		return nil
+	}
+	var pi weiboPageInfo
+	if json.Unmarshal(raw, &pi) != nil {
+		return nil
+	}
+	return &pi
 }
 
 func parsePicInfos(raw json.RawMessage) map[string]weiboPicInfo {

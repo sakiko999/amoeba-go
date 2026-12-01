@@ -10,7 +10,7 @@ import {
   ProgressBar,
   SectionHeader,
 } from "@demo/ui";
-import { Heart, Loader2, MessageCircle, Play, Repeat2, Sparkles } from "lucide-react";
+import { Heart, Loader2, MessageCircle, Music2, Play, Repeat2, Sparkles } from "lucide-react";
 import { social, type ProfileSocialImage, type ProfileSocialItem } from "./host";
 import { SocialDetailDialog } from "./SocialDetailDialog";
 import { usePaginatedFeed } from "./usePaginatedFeed";
@@ -23,6 +23,7 @@ interface SocialSectionProps {
 function socialTitleOf(platform: string): string {
   if (platform === "weibo") return "微博动态";
   if (platform === "xhs") return "小红书笔记";
+  if (platform === "douyin") return "抖音作品";
   return "动态";
 }
 
@@ -40,11 +41,13 @@ function formatPublishedAt(ms?: number): string {
 }
 
 export function SocialSection({ platform, accentColor }: SocialSectionProps): ReactElement {
-  const { items, hasMore, loading, error, sentinel, loadMore, retry } =
-    usePaginatedFeed(social);
+  const { items, hasMore, loading, error, sentinel, loadMore, retry } = usePaginatedFeed(
+    social,
+    platform === "xhs" ? { rootMargin: "120px 0px", minIntervalMs: 800 } : undefined,
+  );
   const [active, setActive] = useState<{ item: ProfileSocialItem; imageIndex: number } | null>(null);
   const title = socialTitleOf(platform);
-  const isNoteGrid = platform === "xhs";
+  const isNoteGrid = platform === "xhs" || platform === "douyin";
 
   const openDetail = (item: ProfileSocialItem, imageIndex = 0) => {
     setActive({ item, imageIndex });
@@ -91,7 +94,13 @@ export function SocialSection({ platform, accentColor }: SocialSectionProps): Re
         (isNoteGrid ? (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {items.map((item) => (
-              <XhsNoteCard key={item.id} item={item} accentColor={accentColor} onOpen={openDetail} />
+              <MediaNoteCard
+                key={item.id}
+                platform={platform}
+                item={item}
+                accentColor={accentColor}
+                onOpen={openDetail}
+              />
             ))}
           </div>
         ) : (
@@ -137,17 +146,20 @@ export function SocialSection({ platform, accentColor }: SocialSectionProps): Re
   );
 }
 
-function XhsNoteCard({
+function MediaNoteCard({
+  platform,
   item,
   accentColor,
   onOpen,
 }: {
+  platform: string;
   item: ProfileSocialItem;
   accentColor: string;
   onOpen: (item: ProfileSocialItem, imageIndex?: number) => void;
 }): ReactElement {
   const [imgFailed, setImgFailed] = useState(false);
   const cover = item.thumbnail ?? item.images?.[0]?.url;
+  const hasLive = item.images?.some((img) => Boolean(img.liveVideo)) ?? false;
 
   return (
     <button
@@ -171,13 +183,19 @@ function XhsNoteCard({
             className="flex size-full items-center justify-center text-sm font-medium text-white/90"
             style={{ backgroundColor: accentColor }}
           >
-            小红书笔记
+            {platform === "douyin" ? "抖音作品" : "小红书笔记"}
           </div>
         )}
-        {item.hasVideo && (
+        {(item.hasVideo || hasLive) && (
           <span className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs">
             <Play className="size-3 fill-current" />
-            视频
+            {item.hasVideo ? "视频" : "实况"}
+          </span>
+        )}
+        {Boolean(item.audio) && (
+          <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs">
+            <Music2 className="size-3" />
+            配乐
           </span>
         )}
       </div>
@@ -265,7 +283,32 @@ function FeedPostCard({
         </button>
       )}
 
-      {imgs.length > 0 && <PostImageGrid images={imgs} onPreview={(idx) => onOpen(item, idx)} />}
+      {imgs.length > 0 ? (
+        <PostImageGrid images={imgs} onPreview={(idx) => onOpen(item, idx)} />
+      ) : (
+        (item.thumbnail || item.poster) && (
+          <button
+            type="button"
+            onClick={() => onOpen(item, 0)}
+            className="group relative aspect-video max-w-md overflow-hidden rounded-xl bg-accent ring-1 ring-border/40"
+          >
+            <img
+              src={item.poster ?? item.thumbnail}
+              alt={item.title}
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              className="size-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+            />
+            {item.hasVideo && (
+              <span className="absolute top-2 left-2 inline-flex items-center gap-1 rounded-full bg-black/65 px-2.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs">
+                <Play className="size-3 fill-current" />
+                视频
+              </span>
+            )}
+          </button>
+        )
+      )}
 
       {(item.likes !== undefined || item.replies !== undefined || item.reposts !== undefined) && (
         <div className="flex flex-wrap items-center gap-5 pt-1 text-xs text-muted-foreground tabular-nums">

@@ -1,0 +1,6 @@
+{
+  "id": "settings",
+  "kind": "service",
+  "name": "设置",
+  "version": "0.1.0"
+}

@@ -1,15 +1,15 @@
-// 主题状态：持久化到 userData/host-state.json（对应 Electron 版 HostStateStore 的
-// theme 部分）。窗口/标题栏底色与按钮明暗取 @demo/ui 的 --sidebar；页面内容区
-// （loading 视图与页面 webview 预绘制底色）取 --background，两者不可混用。
+// 主题状态：持久化到 storage.db 的 kv["theme"]。窗口/标题栏底色与按钮明暗取 @demo/ui 的
+// --sidebar；页面内容区（loading 视图与页面 webview 预绘制底色）取 --background，两者不可混用。
 package main
 
 import (
-	"encoding/json"
-	"os"
+	"context"
+
+	"mygo-host/platform"
 )
 
 type themeStore struct {
-	path  string
+	store platform.SQLStore
 	theme string
 }
 
@@ -32,14 +32,11 @@ var foregrounds = map[string]string{
 	"light": "#3b3f5c",
 }
 
-func newThemeStore(path string) *themeStore {
-	s := &themeStore{path: path, theme: "dark"}
-	if data, err := os.ReadFile(path); err == nil {
-		var saved struct {
-			Theme string `json:"theme"`
-		}
-		if json.Unmarshal(data, &saved) == nil && saved.Theme != "" {
-			s.theme = saved.Theme
+func newThemeStore(store platform.SQLStore) *themeStore {
+	s := &themeStore{store: store, theme: "dark"}
+	if store != nil {
+		if val, ok, err := store.KVGet(context.Background(), "theme"); err == nil && (val == "light" || val == "dark") && ok {
+			s.theme = val
 		}
 	}
 	return s
@@ -68,14 +65,22 @@ func (s *themeStore) Foreground() string {
 	return foregrounds["dark"]
 }
 
+// Set 写入指定主题并落盘到 storage.db(仅接受 dark / light);返回规范化后的主题值。
+func (s *themeStore) Set(theme string) string {
+	if theme != "light" {
+		theme = "dark"
+	}
+	s.theme = theme
+	if s.store != nil {
+		_ = s.store.KVSet(context.Background(), "theme", s.theme)
+	}
+	return s.theme
+}
+
 // Toggle 翻转并落盘；返回新主题。
 func (s *themeStore) Toggle() string {
 	if s.theme == "dark" {
-		s.theme = "light"
-	} else {
-		s.theme = "dark"
+		return s.Set("light")
 	}
-	data, _ := json.Marshal(map[string]string{"theme": s.theme})
-	_ = os.WriteFile(s.path, data, 0o644)
-	return s.theme
+	return s.Set("dark")
 }

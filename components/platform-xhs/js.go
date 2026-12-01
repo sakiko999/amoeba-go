@@ -105,9 +105,53 @@ const ssrUserNotesExpr = `(() => {
       nickname: String(un(user.nickname ?? user.name ?? "") || ""),
       avatar: String(un(user.avatar ?? user.image ?? "") || ""),
     });
-    if (out.length >= 60) break;
+    if (out.length >= 1000) break;
   }
   return JSON.stringify(out);
+})()`
+
+// pageLocationExpr 读取当前文档 origin、pathname 与最大可滚动高度。
+const pageLocationExpr = `(() => {
+  let h = Math.max(document.documentElement?.scrollHeight || 0, document.body?.scrollHeight || 0);
+  for (const el of document.querySelectorAll('main, [class*="scroll"], [class*="feed"], [class*="container"]')) {
+    if (el.scrollHeight > el.clientHeight + 40 && el.clientHeight > 200) {
+      h = Math.max(h, el.scrollHeight);
+    }
+  }
+  return JSON.stringify({
+    origin: location.origin,
+    pathname: location.pathname,
+    scrollHeight: h,
+  });
+})()`
+
+// scrollStepExpr 分三步向下滚动到底部并触发懒加载,返回滚动后的最大 scrollHeight。
+const scrollStepExpr = `(async () => {
+  const maxH = () => {
+    let h = Math.max(document.documentElement?.scrollHeight || 0, document.body?.scrollHeight || 0);
+    for (const el of document.querySelectorAll('main, [class*="scroll"], [class*="feed"], [class*="container"]')) {
+      if (el.scrollHeight > el.clientHeight + 40 && el.clientHeight > 200) {
+        h = Math.max(h, el.scrollHeight);
+      }
+    }
+    return h;
+  };
+  const stepTo = (ratio) => {
+    const docH = Math.max(document.documentElement?.scrollHeight || 0, document.body?.scrollHeight || 0);
+    const targetY = Math.max(0, docH - window.innerHeight);
+    window.scrollTo(0, window.scrollY + (targetY - window.scrollY) * ratio);
+    for (const el of document.querySelectorAll('main, [class*="scroll"], [class*="feed"], [class*="container"]')) {
+      if (el.scrollHeight > el.clientHeight + 40 && el.clientHeight > 200) {
+        const maxTop = el.scrollHeight - el.clientHeight;
+        el.scrollTop = el.scrollTop + (maxTop - el.scrollTop) * ratio;
+      }
+    }
+  };
+  for (let i = 1; i <= 3; i++) {
+    stepTo(i / 3);
+    await new Promise((r) => setTimeout(r, 300 + Math.floor(Math.random() * 150)));
+  }
+  return maxH();
 })()`
 
 // ssrNoteDetailExpr 从 __INITIAL_STATE__.note.noteDetailMap 读取当前打开笔记的详情(含全文与全量图集)。
@@ -122,6 +166,26 @@ const ssrNoteDetailExpr = `(() => {
   if (!note || typeof note !== "object") return "null";
   const noteId = String(un(note.noteId ?? note.note_id ?? pathId) || "");
   if (!noteId) return "null";
+  const pickStreamUrl = (st) => {
+    const s = un(st) || {};
+    for (const codec of ["h264", "h265"]) {
+      const list = un(s[codec]);
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        const entry = un(item) || {};
+        const master = String(un(entry.masterUrl ?? entry.master_url) || "");
+        if (master) return master;
+        const backups = un(entry.backupUrls ?? entry.backup_urls);
+        if (Array.isArray(backups)) {
+          for (const b of backups) {
+            const bu = String(un(b) || "");
+            if (bu) return bu;
+          }
+        }
+      }
+    }
+    return "";
+  };
   const imgsRaw = un(note.imageList ?? note.image_list);
   const images = [];
   if (Array.isArray(imgsRaw)) {
@@ -129,21 +193,15 @@ const ssrNoteDetailExpr = `(() => {
       const o = un(img) || {};
       const url = String(un(o.urlDefault ?? o.url_default ?? o.urlPre ?? o.url_pre ?? o.url) || "");
       if (!url) continue;
-      const stream = un(o.stream) || {};
-      const h264 = un(stream.h264);
-      const liveVideo = Array.isArray(h264) && h264[0] ? String(un(h264[0].masterUrl ?? h264[0].master_url) || "") : "";
       images.push({
         url,
         width: Number(un(o.width)) || 0,
         height: Number(un(o.height)) || 0,
-        liveVideo,
+        liveVideo: pickStreamUrl(o.stream),
       });
     }
   }
-  const videoStream = un(note.video?.media?.stream?.h264);
-  const videoUrl = Array.isArray(videoStream) && videoStream[0]
-    ? String(un(videoStream[0].masterUrl ?? videoStream[0].master_url) || "")
-    : "";
+  const videoUrl = pickStreamUrl(note.video?.media?.stream);
   const user = un(note.user) || {};
   const interact = un(note.interactInfo ?? note.interact_info) || {};
   return JSON.stringify({

@@ -48,12 +48,17 @@ func (c *userNotesChannelDef) SourceInfoTpl() []platform.SourceInfoField {
 }
 func (c *userNotesChannelDef) DefaultInfo() platform.SourceInfo { return nil }
 func (c *userNotesChannelDef) GetSource(info platform.SourceInfo) platform.DataSource {
-	return &userNotesSource{sc: c.sc, uid: strings.TrimSpace(info["uid"])}
+	return &userNotesSource{
+		sc:         c.sc,
+		uid:        strings.TrimSpace(info["uid"]),
+		sessionKey: strings.TrimSpace(info["sessionKey"]),
+	}
 }
 
 type userNotesSource struct {
-	sc  *platform.ServiceContext
-	uid string
+	sc         *platform.ServiceContext
+	uid        string
+	sessionKey string
 }
 
 func (s *userNotesSource) Fetch(ctx context.Context) (platform.FetchResult, error) {
@@ -62,6 +67,11 @@ func (s *userNotesSource) Fetch(ctx context.Context) (platform.FetchResult, erro
 	}
 	if s.sc.Browser == nil {
 		return platform.FetchResult{}, fmt.Errorf("%w: 小红书用户笔记需要桌面抓取浏览器(接口需要页面签名)", platform.ErrBrowserUnavailable)
+	}
+	if s.sessionKey != "" {
+		if bs, ok := s.sc.Browser.(platform.BrowserSession); ok {
+			return fetchUserNotesSession(ctx, s.sc, bs, s.sessionKey, s.uid)
+		}
 	}
 	var notes []xhsNoteRaw
 	err := s.sc.Browser.Do(ctx, xhsBase, func(page platform.BrowserPage) error {
@@ -73,48 +83,66 @@ func (s *userNotesSource) Fetch(ctx context.Context) (platform.FetchResult, erro
 	if err != nil {
 		return platform.FetchResult{}, err
 	}
-	now := s.sc.NowMs()
-	items := make([]platform.Item, 0, len(notes))
-	for _, n := range notes {
-		items = append(items, noteToItem(s.uid, n, now))
+	return platform.FetchResult{Items: notesToItems(s.uid, notes, s.sc.NowMs())}, nil
+}
+
+func (s *userNotesSource) FetchMore(ctx context.Context, cursor string, _ int) (platform.FetchPage, error) {
+	if s.uid == "" {
+		return platform.FetchPage{}, errors.New("xhs:user_notes 需要 uid")
 	}
-	return platform.FetchResult{Items: items}, nil
+	if s.sc.Browser == nil {
+		return platform.FetchPage{}, fmt.Errorf("%w: 小红书用户笔记需要桌面抓取浏览器(接口需要页面签名)", platform.ErrBrowserUnavailable)
+	}
+	bs, ok := s.sc.Browser.(platform.BrowserSession)
+	if !ok {
+		return platform.FetchPage{}, fmt.Errorf("%w: 当前浏览器载具不支持会话滚动翻页", platform.ErrBrowserUnavailable)
+	}
+	key := s.sessionKey
+	if key == "" {
+		key = "xhs:user_notes:" + s.uid
+	}
+	return fetchMoreUserNotesSession(ctx, s.sc, bs, key, s.uid, cursor)
 }
 
 func collectUserNotes(ctx context.Context, page platform.BrowserPage, sc *platform.ServiceContext, uid string) ([]xhsNoteRaw, error) {
+	notes, _, err := collectUserNotesWithMeta(ctx, page, sc, uid)
+	return notes, err
+}
+
+func collectUserNotesWithMeta(ctx context.Context, page platform.BrowserPage, sc *platform.ServiceContext, uid string) ([]xhsNoteRaw, *bool, error) {
 	responses, err := page.CaptureNavigate(ctx, xhsBase+"/user/profile/"+uid, isXhsWebAPI,
 		captureNavIdle, captureNavTimeout)
 	if err != nil {
 		sc.Log("xhs: 用户笔记捕获失败: %v", err)
 	}
 	if err := assertNotBlocked(ctx, page); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := assertLoggedIn(ctx, page); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	apiSummary := summarizeXhsAPIs(responses)
-	firstPage, paged := parseCapturedNotes(responses)
+	firstPage, paged, remoteHasMore := parseCapturedNotesWithMeta(responses)
 	if len(firstPage) > 0 {
 		notes := mergeUniqueNotes(firstPage, paged)
 		sc.Log("xhs: user_notes uid=%s source=api parsed=%d apis=%s", uid, len(notes), apiSummary)
-		return notes, nil
+		return notes, remoteHasMore, nil
 	}
 	ssrNotes, ssrErr := readStateUserNotes(ctx, page)
 	if ssrErr != nil {
 		if len(paged) > 0 {
 			sc.Log("xhs: user_notes uid=%s source=api-paged ssr=err api_paged=%d parsed=%d apis=%s err=%v",
 				uid, len(paged), len(paged), apiSummary, ssrErr)
-			return paged, nil
+			return paged, remoteHasMore, nil
 		}
 		sc.Log("xhs: user_notes uid=%s source=ssr captured=%d apis=%s err=%v", uid, len(responses), apiSummary, ssrErr)
-		return nil, ssrErr
+		return nil, nil, ssrErr
 	}
 	notes := mergeUniqueNotes(ssrNotes, paged)
 	source := resolveSSRMergeSource(len(ssrNotes), len(paged))
 	sc.Log("xhs: user_notes uid=%s source=%s ssr=%d api_paged=%d parsed=%d apis=%s",
 		uid, source, len(ssrNotes), len(paged), len(notes), apiSummary)
-	return notes, nil
+	return notes, remoteHasMore, nil
 }
 
 func resolveSSRMergeSource(ssrCount, pagedCount int) string {
@@ -190,32 +218,14 @@ func formatXhsAPIEntry(resp platform.CapturedResponse) string {
 	return path + "(" + strings.Join(meta, ",") + ")"
 }
 
-func parseCapturedNotes(responses []platform.CapturedResponse) (firstPage, paged []xhsNoteRaw) {
-	seenFirst := map[string]bool{}
-	seenPaged := map[string]bool{}
-	for _, resp := range responses {
-		u, err := url.Parse(resp.URL)
-		if err != nil || !isXhsUserPostedAPI(u) {
-			continue
-		}
-		isFirst := strings.TrimSpace(u.Query().Get("cursor")) == ""
-		target, seen := &paged, seenPaged
-		if isFirst {
-			target, seen = &firstPage, seenFirst
-		}
-		appendResponseNotes(resp.Body, target, seen)
-	}
-	return firstPage, paged
-}
-
-func appendResponseNotes(body string, dst *[]xhsNoteRaw, seen map[string]bool) {
+func appendResponseNotes(body string, dst *[]xhsNoteRaw, seen map[string]bool) (bool, bool) {
 	root, ok := parseJSONBody(body).(map[string]any)
 	if !ok {
-		return
+		return false, false
 	}
 	data, _ := root["data"].(map[string]any)
 	if data == nil {
-		return
+		return false, false
 	}
 	rawNotes, _ := data["notes"].([]any)
 	for _, entry := range rawNotes {
@@ -226,6 +236,8 @@ func appendResponseNotes(body string, dst *[]xhsNoteRaw, seen map[string]bool) {
 		seen[n.NoteID] = true
 		*dst = append(*dst, n)
 	}
+	hm, hasFlag := data["has_more"].(bool)
+	return hm, hasFlag
 }
 
 func mergeUniqueNotes(groups ...[]xhsNoteRaw) []xhsNoteRaw {

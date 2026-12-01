@@ -72,4 +72,24 @@ func TestXhsNoteDetailCaptureAndSSRFallback(t *testing.T) {
 		res2.Items[0].Images[0].URL != "https://img.xhscdn.com/s1.jpg" {
 		t.Errorf("ssr detail = %+v", res2.Items)
 	}
+
+	// video 笔记 + backup_urls / h265 回落验证
+	vDetail := extractDetailCard("n300", map[string]any{
+		"title": "视频笔记",
+		"type":  "video",
+		"image_list": []any{
+			map[string]any{"url_default": "https://sns-webpic.xhscdn.com/cover.jpg", "stream": map[string]any{"h265": []any{map[string]any{"master_url": "http://sns-video.xhscdn.com/live265.mp4"}}}},
+		},
+		"video": map[string]any{
+			"media": map[string]any{
+				"stream": map[string]any{
+					"h264": []any{map[string]any{"backup_urls": []any{"http://sns-video.xhscdn.com/v_bak.mp4"}}},
+				},
+			},
+		},
+	})
+	if vDetail == nil || vDetail.VideoURL != "https://sns-video.xhscdn.com/v_bak.mp4" ||
+		len(vDetail.Images) != 1 || vDetail.Images[0].LiveVideo != "https://sns-video.xhscdn.com/live265.mp4" {
+		t.Fatalf("video/live fallback = %+v", vDetail)
+	}
 }

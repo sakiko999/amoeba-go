@@ -247,6 +247,13 @@ func TestVideosRoutesPerPlatform(t *testing.T) {
 			if payload.Channel == "" || payload.Info[tc.wantKey] != tc.wantValue {
 				t.Errorf("payload = %+v, want info[%s]=%s", payload, tc.wantKey, tc.wantValue)
 			}
+			wantSession := ""
+			if tc.ns == "douyin" {
+				wantSession = SessionKey("profile-1")
+			}
+			if payload.Info["sessionKey"] != wantSession {
+				t.Errorf("sessionKey = %q, want %q", payload.Info["sessionKey"], wantSession)
+			}
 			if len(res.Items) != 1 {
 				t.Errorf("items = %d, want 1", len(res.Items))
 			}
@@ -317,7 +324,7 @@ func TestVideosBackfillsUIDFromRoom(t *testing.T) {
 		wantUID     string
 	}{
 		{"bili", "bili:live", "bili:user_video", "uid", "42"},
-		{"douyin", "live:douyin", "douyin:user_video", "secUid", "MS4w_backfill"},
+		{"douyin", "live:douyin", "douyin:user_social", "secUid", "MS4w_backfill"},
 	} {
 		t.Run(tc.ns, func(t *testing.T) {
 			opener := &stubOpener{target: map[string]ProfileTarget{
@@ -365,11 +372,13 @@ func TestSocialRoutesPerPlatform(t *testing.T) {
 		ns          string
 		target      ProfileTarget
 		wantChannel string
+		wantUIDKey  string
 		wantUID     string
 	}{
-		{"bili", ProfileTarget{Platform: "bili", UID: "42"}, "bili:dynamic", "42"},
-		{"weibo", ProfileTarget{Platform: "weibo", UID: "123"}, "weibo:user", "123"},
-		{"xhs", ProfileTarget{Platform: "xhs", UID: "abc"}, "xhs:user_notes", "abc"},
+		{"bili", ProfileTarget{Platform: "bili", UID: "42"}, "bili:dynamic", "uid", "42"},
+		{"douyin", ProfileTarget{Platform: "douyin", UID: "MS4wLjAB"}, "douyin:user_social", "secUid", "MS4wLjAB"},
+		{"weibo", ProfileTarget{Platform: "weibo", UID: "123"}, "weibo:user", "uid", "123"},
+		{"xhs", ProfileTarget{Platform: "xhs", UID: "abc"}, "xhs:user_notes", "uid", "abc"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.ns, func(t *testing.T) {
@@ -390,8 +399,15 @@ func TestSocialRoutesPerPlatform(t *testing.T) {
 			if err := json.Unmarshal(gw.params, &payload); err != nil {
 				t.Fatal(err)
 			}
-			if gw.op != tc.ns+".fetch" || payload.Channel != tc.wantChannel || payload.Info["uid"] != tc.wantUID || len(res.Items) != 1 {
+			if gw.op != tc.ns+".fetch" || payload.Channel != tc.wantChannel || payload.Info[tc.wantUIDKey] != tc.wantUID || len(res.Items) != 1 {
 				t.Errorf("op=%q payload=%+v res=%+v", gw.op, payload, res)
+			}
+			wantSession := ""
+			if tc.ns == "xhs" || tc.ns == "weibo" || tc.ns == "douyin" {
+				wantSession = SessionKey("p")
+			}
+			if payload.Info["sessionKey"] != wantSession {
+				t.Errorf("sessionKey = %q, want %q", payload.Info["sessionKey"], wantSession)
 			}
 		})
 	}
@@ -485,5 +501,33 @@ func TestSocialDetailRoutes(t *testing.T) {
 	})
 	if err != nil || got.Content == nil || *got.Content != "原文" {
 		t.Errorf("bili detail = %+v, %v", got, err)
+	}
+}
+
+func TestDouyinVideosFiltersNotesFromUnifiedCache(t *testing.T) {
+	opener := &stubOpener{target: map[string]ProfileTarget{
+		"p": {Platform: "douyin", UID: "MS4w_unified"},
+	}}
+	svc, comp := newSvc(t, opener)
+	gw := &fakeGateway{result: platform.FetchPage{Items: []platform.Item{
+		{ID: "douyin:video:1", Kind: platform.KindSocial, Title: "视频1", HasVideo: platform.Bool(true), Video: platform.Str("https://v/1.mp4")},
+		{ID: "douyin:note:2", Kind: platform.KindSocial, Title: "图文2", Images: []platform.SocialImage{{URL: "https://img/2.jpg"}}},
+	}}}
+	if err := comp.Activate(gw); err != nil {
+		t.Fatal(err)
+	}
+	vRes, err := svc.Videos(context.Background(), VideosParams{InstanceID: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vRes.Items) != 1 || vRes.Items[0].ID != "douyin:video:1" {
+		t.Fatalf("Videos 应过滤纯图文作品, got %+v", vRes.Items)
+	}
+	sRes, err := svc.Social(context.Background(), VideosParams{InstanceID: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sRes.Items) != 2 {
+		t.Fatalf("Social 应保留全部视频与图文, got %d", len(sRes.Items))
 	}
 }

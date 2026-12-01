@@ -7,7 +7,6 @@ package credentials
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,7 +21,7 @@ import (
 
 func newTestService(t *testing.T, b login.Browser) (*Service, *platform.Credentials) {
 	t.Helper()
-	creds := platform.NewCredentials(filepath.Join(t.TempDir(), "credentials.json"))
+	creds := platform.NewCredentials(nil)
 	svc, _, err := NewService(creds, b, nil, t.Logf, []login.Flow{
 		fakeFlow("weibo", "微博", []string{"weibo.com", "weibo.cn"}, "SUB"),
 		fakeFlow("xhs", "小红书", []string{"xiaohongshu.com"}, "user_id"),
@@ -244,7 +243,7 @@ func TestRefreshIfNeeded(t *testing.T) {
 	refreshCalls := 0
 	var refreshErr error
 
-	creds := platform.NewCredentials(filepath.Join(t.TempDir(), "credentials.json"))
+	creds := platform.NewCredentials(nil)
 	flow := fakeFlow("douyu", "斗鱼", []string{"douyu.com"}, "acf_auth")
 	flow.RefreshInterval = 4 * 24 * time.Hour
 	flow.Refresh = func(_ context.Context, _ *login.Env, cookies map[string]string) (map[string]string, error) {

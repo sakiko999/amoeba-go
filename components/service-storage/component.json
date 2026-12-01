@@ -1,0 +1,12 @@
+{
+  "id": "storage",
+  "kind": "service",
+  "name": "SQLite 统一存储",
+  "version": "0.1.0",
+  "provides": [
+    {
+      "name": "host.storage",
+      "expose": ["query", "execute", "kv"]
+    }
+  ]
+}

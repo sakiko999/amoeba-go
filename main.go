@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/fetch"
@@ -25,12 +26,15 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mygo-host/components/service-browser"
+	"mygo-host/components/service-cache"
 	"mygo-host/components/service-credentials"
 	"mygo-host/components/service-jsrunner"
 	"mygo-host/components/service-live"
 	"mygo-host/components/service-player"
 	"mygo-host/components/service-profile"
 	"mygo-host/components/service-search"
+	"mygo-host/components/service-settings"
+	"mygo-host/components/service-storage"
 	"mygo-host/components/service-subscriptions"
 	"mygo-host/platform"
 	"mygo-host/registry"
@@ -51,15 +55,22 @@ func main() {
 	// dev 默认匿名:开发/调试时对平台接口的调用频繁,带登录凭证易触发风控;
 	// 正式版默认带登录态(低频真实使用,登录态能拿到更稳的流)。-anon=false 可覆盖。
 	anonFlag := flag.Bool("anon", mygo.IsDev(), "平台请求强制匿名(不带登录 cookie;高频测试时防风控)")
+	releaseDataFlag := flag.Bool("release-data", false, "dev 模式下直接使用正式版全局数据与缓存目录(默认隔离到 amoeba-go-dev)")
 	flag.Parse()
+	anonExplicit := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "anon" {
+			anonExplicit = true
+		}
+	})
 
 	// App.Name 决定 userData/cache 目录名。固定为 amoeba-go 而非可执行文件名:
 	// release 的 exe 叫 amoeba-go.exe 本就如此;dev 跑 go run 时二进制叫 mygo-host,
 	// 不固定的话两套目录互不可见(见 profileRoot)。
 	mygo.App.SetName(appName)
-	if mygo.IsDev() {
-		// dev 实例的 userData/cache 与正式版隔离(sqlite/缓存/主题各写各的),
-		// 只共享载具 profile(登录态),见 profileRoot。
+	if mygo.IsDev() && !*releaseDataFlag {
+		// dev 实例默认隔离在 amoeba-go-dev，避免实验配置/缓存污染正式版；
+		// 仅凭据/订阅/载具 profile 默认复用，传 -release-data 可直接使用正式版全局目录。
 		mygo.App.SetPath(mygo.PathUserData, devPath(os.UserConfigDir()))
 		mygo.App.SetPath(mygo.PathCache, devPath(os.UserCacheDir()))
 	}
@@ -71,9 +82,16 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if mygo.IsDev() {
+		log.Printf("dev 数据目录: userData=%s cacheDir=%s (releaseData=%v)", userData, cacheDir, *releaseDataFlag)
+	}
 	installNativeLibs(cacheDir)
 	pagesDirs, vendorDir := resolveAssets(*pagesFlag, *vendorFlag, cacheDir)
-	theme := newThemeStore(filepath.Join(userData, "host-state.json"))
+	storageSvc, storageComp, err := storage.NewService(filepath.Join(userData, "storage.db"), log.Printf)
+	if err != nil {
+		log.Fatal(err)
+	}
+	theme := newThemeStore(storageSvc)
 	// 亮暗源对齐宿主主题（须在 App.Run 前）：页面 prefers-color-scheme/mygo 原生菜单
 	// 跟宿主而不是系统，滚动条等 UA 控件不会停在系统一侧
 	tabs.ApplyThemeSource(theme.Theme())
@@ -98,24 +116,37 @@ func main() {
 	comps.Scan()
 
 	// 内置 Go 服务:平台运行时 + api-gateway(自检日志与 TS 宿主 smoke 同面)
-	cache, err := platform.NewCache(filepath.Join(userData, "provider-cache"))
+	cacheSvc, cacheComp, err := cache.NewService(storageSvc, log.Printf)
 	if err != nil {
 		log.Fatal(err)
 	}
+	cacheStore := platform.NewCacheWithStore(cacheSvc)
 	js := jsrunner.New()
 	jsSvc, err := jsrunner.NewService(js)
 	if err != nil {
 		log.Fatal(err)
 	}
-	creds := platform.NewCredentials(sharedDataPath(userData, "credentials.json"))
-	creds.SetAnonymous(*anonFlag)
+	creds := platform.NewCredentials(storageSvc)
+	appSettings := platform.NewSettings(storageSvc)
+	initialSnap := appSettings.Snapshot()
+	effectiveAnon := *anonFlag
+	if !anonExplicit && initialSnap.Global.Anonymous != nil {
+		effectiveAnon = *initialSnap.Global.Anonymous
+	}
+	creds.SetAnonymous(effectiveAnon)
+	browserPool.Configure(initialSnap.Browser.MaxInstances, time.Duration(initialSnap.Browser.WarmTTLSec)*time.Second)
+	bridge.Configure(time.Duration(initialSnap.Browser.SessionIdleTTLSec)*time.Second, initialSnap.Browser.MaxSessions)
+
 	sc := &platform.ServiceContext{
-		Logf:    log.Printf,
-		HTTP:    platform.NewHostClient(),
-		Cache:   cache,
-		Creds:   creds,
-		JS:      js,
-		Browser: bridge,
+		Logf:       log.Printf,
+		HTTP:       platform.NewHostClient(),
+		Storage:    storageSvc,
+		Cache:      cacheStore,
+		CacheStore: cacheSvc,
+		Creds:      creds,
+		JS:         js,
+		Browser:    bridge,
+		Settings:   appSettings,
 	}
 	credSvc, credComp, err := credentials.NewService(creds, bridge, sc.HTTP, log.Printf,
 		services.LoginFlows(), services.KeySpecs())
@@ -124,32 +155,72 @@ func main() {
 	}
 	mgr := tabs.NewManager(comps, theme)
 	mgr.Logf = log.Printf
+	mgr.OnProfileClose = func(instanceID string) {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = bridge.CloseSession(ctx, profile.SessionKey(instanceID))
+		}()
+	}
 	// player/profile 是需要宿主依赖(打开 tab)的服务组件:构造时注入 Opener,
 	// 拓扑激活时经网关取调用面;search 同为网关消费者(拓扑激活注入)
+	mediaProxy := platform.NewMediaProxy()
 	playerSvc, playerComp, err := player.NewService(mgr)
 	if err != nil {
 		log.Fatal(err)
 	}
+	player.AttachMediaProxy(playerSvc, mediaProxy)
 	searchSvc, searchComp, err := search.NewService()
 	if err != nil {
 		log.Fatal(err)
 	}
+	search.AttachMediaProxy(searchSvc, mediaProxy)
 	profileSvc, profileComp, err := profile.NewService(mgr)
 	if err != nil {
 		log.Fatal(err)
 	}
+	profile.AttachMediaProxy(profileSvc, mediaProxy)
+	profile.AttachCache(profileSvc, cacheSvc, appSettings)
 	liveSvc, liveComp, err := live.NewService(mgr)
 	if err != nil {
 		log.Fatal(err)
 	}
-	subSvc, subComp, err := subscriptions.NewService(sharedDataPath(userData, "subscriptions.json"), mgr, mgr.EmitSubscriptionsChanged)
+	live.AttachCache(liveSvc, cacheSvc)
+	subSvc, subComp, err := subscriptions.NewService(storageSvc, mgr, mgr.EmitSubscriptionsChanged)
 	if err != nil {
 		log.Fatal(err)
 	}
-	if _, err := services.Activate(sc, comps, jsSvc, playerComp, searchComp, profileComp, liveComp, subComp, browserComp, credComp); err != nil {
+	subscriptions.AttachImageProxy(subSvc, profile.ImageProxyOf(profileSvc))
+	subscriptions.AttachCache(subSvc, cacheSvc, appSettings)
+	settingsSvc, settingsComp, err := settings.NewService(
+		appSettings, creds, mgr, browserSettingsAdapter{pool: browserPool, router: bridge}, *anonFlag,
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	settings.AttachCache(settingsSvc, cacheSvc)
+	if _, err := services.Activate(sc, comps, storageComp, cacheComp, jsSvc, playerComp, searchComp, profileComp, liveComp, subComp, browserComp, credComp, settingsComp); err != nil {
 		log.Fatal(err)
 	}
 	refreshCtx, cancelRefresh := context.WithCancel(context.Background())
+	go func() {
+		pruneOnce := func() {
+			ctx, cancel := context.WithTimeout(refreshCtx, 5*time.Second)
+			defer cancel()
+			_, _ = cacheSvc.PruneExpired(ctx)
+		}
+		pruneOnce()
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-refreshCtx.Done():
+				return
+			case <-ticker.C:
+				pruneOnce()
+			}
+		}
+	}()
 	credSvc.StartRefreshLoop(refreshCtx)
 
 	// 自定义 scheme 必须在创建窗口之前注册（mygo 约定：Run 之前完成）
@@ -167,6 +238,7 @@ func main() {
 	mygo.BindAs("Live", liveSvc)
 	mygo.BindAs("Subscriptions", subSvc)
 	mygo.BindAs("Credentials", credSvc)
+	mygo.BindAs("Settings", settingsSvc)
 
 	web, err := fs.Sub(chromeDist, "web/chrome/dist")
 	if err != nil {
@@ -199,11 +271,14 @@ func main() {
 	})
 	mygo.App.OnQuit(func() {
 		cancelRefresh()
+		mediaProxy.Close()
 		browserPool.StopAll()
+		_ = storageSvc.Close()
 	})
 	if err := mygo.App.Run(); err != nil {
 		cancelRefresh()
 		browserPool.StopAll()
+		_ = storageSvc.Close()
 		log.Fatal(err)
 	}
 }
@@ -275,22 +350,10 @@ func devPath(base string, err error) string {
 	return filepath.Join(base, devDir)
 }
 
-// sharedDataPath dev 与正式版共用且实时互写的 userData 文件路径。订阅与
-// 凭据属于同一类用户数据:在正式版新增/取消订阅,dev 立即可见;其余
-// userData(sqlite/缓存/主题)仍各自隔离。
-func sharedDataPath(userData, name string) string {
-	if mygo.IsDev() {
-		if base, err := os.UserConfigDir(); err == nil {
-			return filepath.Join(base, appName, name)
-		}
-	}
-	return filepath.Join(userData, name)
-}
-
 // profileRoot 载具 profile 根目录(各平台 WebView2 user data folder 的父目录)。
 // 显式 flag 优先;dev 构建默认复用正式版 profile —— 用户在安装版扫码登录后,
-// dev 实例直接可用登录态,不必重复扫码。credentials.json 也共用正式版(见
-// sharedDataPath);sqlite/缓存/主题仍在 dev 自己的 userData 下。
+// dev 实例直接可用登录态,不必重复扫码;storage.db / 主题 / 设置 / 缓存默认隔离在
+// amoeba-go-dev,传入 -release-data 后统一切到正式版全局目录。
 // ⚠️ WebView2 user data folder 不能并发:正式版与 dev 不要同时跑同一个平台的载具
 // (第二个进程会等不到 DevToolsActivePort)。
 func profileRoot(flagValue, cacheDir string) string {
@@ -362,4 +425,29 @@ func nativeEnvName(file string) string {
 		return '_'
 	}, name)
 	return "MYGO_NATIVE_" + strings.ToUpper(mapped)
+}
+
+type browserSettingsAdapter struct {
+	pool   *browser.Pool
+	router *browser.Router
+}
+
+func (a browserSettingsAdapter) Configure(maxInstances int, warmTTL, sessionTTL time.Duration, maxSessions int) {
+	a.pool.Configure(maxInstances, warmTTL)
+	a.router.Configure(sessionTTL, maxSessions)
+}
+
+func (a browserSettingsAdapter) Status() settings.BrowserRuntimeStatus {
+	st := a.pool.Status()
+	warm := 0
+	for _, inst := range st.Instances {
+		if inst.Warm {
+			warm++
+		}
+	}
+	return settings.BrowserRuntimeStatus{Running: st.Running, Warm: warm}
+}
+
+func (a browserSettingsAdapter) StopAll() {
+	a.pool.StopAll()
 }

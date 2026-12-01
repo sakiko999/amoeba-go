@@ -13,6 +13,8 @@ import (
 	"mygo-host/platform"
 )
 
+const userCacheCap = 512
+
 type userCacheState struct {
 	mu sync.Mutex
 	m  map[string]userHit
@@ -30,6 +32,9 @@ func (c *userCacheState) get(key string) (userHit, bool) {
 func (c *userCacheState) put(key string, hit userHit) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if _, exists := c.m[key]; !exists && len(c.m) >= userCacheCap {
+		clear(c.m)
+	}
 	c.m[key] = hit
 }
 

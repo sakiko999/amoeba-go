@@ -41,8 +41,10 @@ func TestCanReusePlayerTab(t *testing.T) {
 }
 
 func TestAutoplayPolicy(t *testing.T) {
-	if got := autoplayPolicy("player-h5"); got != mygo.AutoplayAllow {
-		t.Fatalf("player autoplay = %v, want AutoplayAllow", got)
+	for _, kind := range []string{"player-h5", "subscriptions", "profile"} {
+		if got := autoplayPolicy(kind); got != mygo.AutoplayAllow {
+			t.Fatalf("%s autoplay = %v, want AutoplayAllow", kind, got)
+		}
 	}
 	if got := autoplayPolicy("search"); got != mygo.AutoplayUserGesture {
 		t.Fatalf("other page autoplay = %v, want AutoplayUserGesture", got)
@@ -133,5 +135,24 @@ func TestCanReuseProfileTab(t *testing.T) {
 				t.Fatalf("canReuseProfileTab() = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestCloseNotifiesProfileCloseOnlyForProfileTab(t *testing.T) {
+	m := NewManager(nil, nil)
+	var closed []string
+	m.OnProfileClose = func(id string) { closed = append(closed, id) }
+	m.entries["search-1"] = &entry{instanceID: "search-1", kind: "search"}
+	m.entries["profile-2"] = &entry{instanceID: "profile-2", kind: "profile"}
+	m.order = []string{"search-1", "profile-2"}
+	m.active = "profile-2"
+
+	m.Close("search-1")
+	if len(closed) != 0 {
+		t.Fatalf("关闭非 profile tab 不应触发 OnProfileClose, got=%v", closed)
+	}
+	m.Close("profile-2")
+	if len(closed) != 1 || closed[0] != "profile-2" {
+		t.Fatalf("关闭 profile tab 应触发 OnProfileClose(profile-2), got=%v", closed)
 	}
 }

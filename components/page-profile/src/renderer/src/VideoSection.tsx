@@ -33,8 +33,10 @@ export function VideoSection({
   accentColor,
   onPlay,
 }: VideoSectionProps): ReactElement {
-  const { items, hasMore, loading, error, sentinel, loadMore, retry } =
-    usePaginatedFeed(videos);
+  const { items, hasMore, loading, error, sentinel, loadMore, retry } = usePaginatedFeed(
+    videos,
+    platform === "douyin" ? { rootMargin: "120px 0px", minIntervalMs: 800 } : undefined,
+  );
 
   return (
     <section className="flex flex-col gap-4" aria-label={sectionTitleOf(platform)}>

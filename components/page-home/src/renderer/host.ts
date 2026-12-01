@@ -128,7 +128,7 @@ export function groupKinds(kinds: PageKind[]): {
   const others: PageKind[] = [];
 
   for (const kind of kinds) {
-    if (kind.id === "home") continue;
+    if (kind.id === "home" || kind.id === "settings") continue;
     if (
       kind.id === "search" ||
       kind.id === "subscriptions" ||
@@ -161,12 +161,15 @@ export function filterKinds(kinds: PageKind[], rawQuery: string): PageKind[] {
     if (kind.id === "home") return false;
     const ns = kind.id.replace(/-(hot|category)$/, "");
     const meta = PLATFORM_META[ns];
+    const extraAliases =
+      kind.id === "settings" ? ["设置", "settings", "配置", "载具", "http", "匿名"] : [];
     const haystack = [
       kind.id,
       kind.title,
       platformName(ns),
       descriptionOf(kind.id),
       ...(meta?.aliases ?? []),
+      ...extraAliases,
     ]
       .join(" ")
       .toLowerCase();
@@ -184,6 +187,8 @@ export function descriptionOf(kind: string): string {
       return "统一管理关注实体与正在直播的实体直播间";
     case "credentials":
       return "扫码同步登录态与管理平台 API 密钥";
+    case "settings":
+      return "管理全局外观、匿名模式、载具池参数与各平台抓取方案";
     case "profile":
       return "查看主播资料、直播状态与历史回看视频";
     case "player-h5":

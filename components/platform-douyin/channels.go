@@ -17,6 +17,7 @@ func channels(sc *platform.ServiceContext) []platform.DataChannel {
 		categoriesChannel(sc),
 		liveChannel(sc),
 		userVideoChannel(sc),
+		userSocialChannel(sc),
 	}
 }
 

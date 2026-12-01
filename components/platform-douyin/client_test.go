@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -110,7 +109,7 @@ func TestWarmupFallbackDefault(t *testing.T) {
 func TestCredentialsCookiePriority(t *testing.T) {
 	resetState()
 	t.Cleanup(resetState)
-	creds := platform.NewCredentials(filepath.Join(t.TempDir(), "credentials.json"))
+	creds := platform.NewCredentials(nil)
 	if err := creds.Set("douyin", "sessionid=login"); err != nil {
 		t.Fatal(err)
 	}

@@ -18,28 +18,42 @@ var manifestRaw []byte
 
 // Service 页面绑定面：经 mygo.BindAs("Subscriptions", svc) 暴露。
 type Service struct {
-	store    *store
-	opener   profile.Opener
-	gw       platform.OpCaller
-	onChange func([]Entity)
-	now      func() int64
+	store       *store
+	opener      profile.Opener
+	gw          platform.OpCaller
+	imgProxy    ImageProxy
+	cacheStore  platform.CacheStore
+	settings    *platform.Settings
+	socialCache *socialCache
+	socialSF    platform.Singleflight[cachedEntitySocial]
+	onChange    func([]Entity)
+	now         func() int64
 }
 
-// NewService 返回页面绑定用的 Service 与参与拓扑激活的组件包装。
-func NewService(storePath string, opener profile.Opener, onChange func([]Entity)) (*Service, platform.Service, error) {
+// AttachCache 为订阅服务注入统一 SQLite 持久化缓存与配置中心（不挂为 *Service 导出方法以免干扰 BindAs）。
+func AttachCache(s *Service, store platform.CacheStore, cfg *platform.Settings) {
+	if s != nil {
+		s.cacheStore = store
+		s.settings = cfg
+	}
+}
+
+// NewService 返回页面绑定用的 Service 与参与拓扑激活的组件包装（db 为 nil 时仅存内存）。
+func NewService(db platform.SQLStore, opener profile.Opener, onChange func([]Entity)) (*Service, platform.Service, error) {
 	m, err := platform.ParseServiceManifest(manifestRaw)
 	if err != nil {
 		return nil, nil, err
 	}
-	st, err := newStore(storePath)
+	st, err := newStore(db)
 	if err != nil {
 		return nil, nil, err
 	}
 	s := &Service{
-		store:    st,
-		opener:   opener,
-		onChange: onChange,
-		now:      func() int64 { return time.Now().UnixMilli() },
+		store:       st,
+		opener:      opener,
+		socialCache: newSocialCache(),
+		onChange:    onChange,
+		now:         func() int64 { return time.Now().UnixMilli() },
 	}
 	return s, &component{s: s, m: m}, nil
 }
@@ -62,7 +76,7 @@ func (c *component) Activate(r platform.Registrar) error {
 
 // List 返回所有已订阅实体列表。
 func (s *Service) List(_ context.Context) ([]Entity, error) {
-	return s.store.list(), nil
+	return s.wrapEntities(s.store.list()), nil
 }
 
 // SubscribeItem 从搜索结果或直播间条目订阅实体。
@@ -75,8 +89,8 @@ func (s *Service) SubscribeItem(_ context.Context, p SubscribeItemParams) (Entit
 	if err != nil {
 		return Entity{}, err
 	}
-	s.notify(snapshot)
-	return saved, nil
+	s.notify(s.wrapEntities(snapshot))
+	return s.wrapEntity(saved), nil
 }
 
 // SubscribeTarget 从个人主页目标或显式字段结构订阅实体。
@@ -89,8 +103,8 @@ func (s *Service) SubscribeTarget(_ context.Context, in EntityInput) (Entity, er
 	if err != nil {
 		return Entity{}, err
 	}
-	s.notify(snapshot)
-	return saved, nil
+	s.notify(s.wrapEntities(snapshot))
+	return s.wrapEntity(saved), nil
 }
 
 // SubscribeManual 通过手动输入的链接、房间号或频道 ID 订阅实体，并尽力执行一次单条状态刷新。
@@ -116,22 +130,38 @@ func (s *Service) SubscribeManual(ctx context.Context, p ManualParams) (Entity, 
 			}
 		}
 	}
-	s.notify(snapshot)
-	return saved, nil
+	s.notify(s.wrapEntities(snapshot))
+	return s.wrapEntity(saved), nil
 }
 
-// Unsubscribe 按规范 Key 取消订阅。
+// Unsubscribe 按规范 Key 取消订阅，并同步清理关联的列表与详情缓存。
 func (s *Service) Unsubscribe(_ context.Context, key string) (bool, error) {
 	key = strings.TrimSpace(key)
 	if key == "" {
 		return false, nil
 	}
+	entity, hadEntity := s.store.get(key)
 	removed, snapshot, err := s.store.remove(key)
 	if err != nil {
 		return false, err
 	}
 	if removed {
-		s.notify(snapshot)
+		s.socialCache.delete(key)
+		if s.cacheStore != nil {
+			bg := context.Background()
+			_, _ = s.cacheStore.DeleteByEntity(bg, key)
+			if hadEntity {
+				if uid := strings.TrimSpace(entity.UID); uid != "" {
+					if altKey := entity.Platform + ":" + uid; altKey != key {
+						_, _ = s.cacheStore.DeleteByEntity(bg, altKey)
+					}
+				}
+				if feedKey, ok := socialFeedCacheKey(entity); ok && feedKey != "" {
+					_ = s.cacheStore.Delete(bg, feedKey)
+				}
+			}
+		}
+		s.notify(s.wrapEntities(snapshot))
 	}
 	return removed, nil
 }
@@ -142,18 +172,20 @@ func (s *Service) Refresh(ctx context.Context, keys []string) (RefreshResult, er
 	nowMs := s.now()
 	targets := filterTargets(all, keys)
 	if len(targets) == 0 {
-		return RefreshResult{Items: all, CheckedAt: nowMs, LiveCount: countLive(all)}, nil
+		wrapped := s.wrapEntities(all)
+		return RefreshResult{Items: wrapped, CheckedAt: nowMs, LiveCount: countLive(wrapped)}, nil
 	}
 	updates, errs := s.refreshEntities(ctx, targets, nowMs)
 	snapshot, err := s.store.applyUpdates(updates)
 	if err != nil {
 		return RefreshResult{}, err
 	}
-	s.notify(snapshot)
+	wrapped := s.wrapEntities(snapshot)
+	s.notify(wrapped)
 	return RefreshResult{
-		Items:     snapshot,
+		Items:     wrapped,
 		CheckedAt: nowMs,
-		LiveCount: countLive(snapshot),
+		LiveCount: countLive(wrapped),
 		Errors:    errs,
 	}, nil
 }

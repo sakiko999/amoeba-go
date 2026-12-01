@@ -64,6 +64,7 @@ export function App(): ReactElement {
   const { tools, hubs, others } = groupKinds(kinds ?? []);
   const hasSearch = (kinds ?? []).some((k) => k.id === "search");
   const hasCredentials = (kinds ?? []).some((k) => k.id === "credentials");
+  const hasSettings = (kinds ?? []).some((k) => k.id === "settings");
   const matches = filterKinds(kinds ?? [], query);
   const filtering = query.trim() !== "";
 
@@ -73,6 +74,7 @@ export function App(): ReactElement {
         platformCount={hubs.length}
         credentials={credentials}
         hasCredentialsPage={hasCredentials}
+        hasSettingsPage={hasSettings}
         onOpen={handleOpen}
       />
 

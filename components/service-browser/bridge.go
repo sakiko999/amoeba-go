@@ -52,7 +52,10 @@ func (l *keyLock) lock(ctx context.Context) error {
 
 func (l *keyLock) unlock() { <-l.sem }
 
-var _ platform.Browser = (*Bridge)(nil)
+var (
+	_ platform.Browser        = (*Bridge)(nil)
+	_ platform.BrowserSession = (*Bridge)(nil)
+)
 
 // NewBridge 构造一次,经 ServiceContext.Browser 注入平台。
 func NewBridge(svc *Service, logf func(string, ...any)) *Bridge {
@@ -93,6 +96,50 @@ func (b *Bridge) Cookies(ctx context.Context, _ string) ([]platform.BrowserCooki
 
 func (b *Bridge) CookiesAs(ctx context.Context, _, _ string) ([]platform.BrowserCookie, error) {
 	return b.AllCookies(ctx)
+}
+
+// DoSession 在指定会话 key 的独立 target 上执行 fn,保留 target 状态供后续翻页复用。
+func (b *Bridge) DoSession(ctx context.Context, sessionKey, origin string, fn func(platform.BrowserPage) error) error {
+	return b.DoAs(ctx, sessionKey, origin, fn)
+}
+
+// CloseSession 关闭会话 target,释放对应 renderer。
+func (b *Bridge) CloseSession(ctx context.Context, sessionKey string) error {
+	return b.CloseTabAs(ctx, sessionKey)
+}
+
+// DoOnce 在自定义 key 的 target 上执行一次性任务,返回前立刻关闭 target 释放 renderer。
+func (b *Bridge) DoOnce(ctx context.Context, key, origin string, fn func(platform.BrowserPage) error) error {
+	norm, err := normalizeOrigin(origin)
+	if err != nil {
+		return err
+	}
+	if key == "" {
+		return errors.New("browser: DoOnce 缺少 key")
+	}
+	if fn == nil {
+		return errors.New("browser: DoOnce 缺少回调")
+	}
+	l := b.keyLock(key)
+	if err := l.lock(ctx); err != nil {
+		return err
+	}
+	defer l.unlock()
+
+	tab, conn, err := b.acquire(ctx, key)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		dropped, cur := b.dropTab(key)
+		if dropped == nil || cur == nil || cur.isClosed() {
+			return
+		}
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = cur.call(closeCtx, "Target.closeTarget", map[string]any{"targetId": dropped.targetID}, "", nil)
+	}()
+	return fn(&page{conn: conn, key: norm, sessionID: tab.sessionID})
 }
 
 // DoAs 在自定义 key 的 target 上执行 fn(origin 只用于导航校验)。登录等长流程用

@@ -12,7 +12,9 @@ import (
 	"mygo-host/components/service-player"
 	"mygo-host/components/service-profile"
 	"mygo-host/components/service-search"
+	"mygo-host/components/service-settings"
 	"mygo-host/components/service-subscriptions"
+	"mygo-host/platform"
 )
 
 func TestBindSearchService(t *testing.T) {
@@ -56,9 +58,17 @@ func TestBindProfileService(t *testing.T) {
 }
 
 func TestBindSubscriptionsService(t *testing.T) {
-	svc, _, err := subscriptions.NewService(t.TempDir()+"/subscriptions.json", stubProfileOpener{}, nil)
+	svc, _, err := subscriptions.NewService(nil, stubProfileOpener{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	mygo.BindAs("Subscriptions", svc)
+}
+
+func TestBindSettingsService(t *testing.T) {
+	svc, _, err := settings.NewService(platform.NewSettings(nil), nil, nil, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mygo.BindAs("Settings", svc)
 }

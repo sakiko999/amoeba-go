@@ -18,11 +18,17 @@ const testNow = int64(1700000000000)
 
 // fakeBrowser 记录 Do/CloseTab 调用;Do 直接把 fakePage 交给回调。
 type fakeBrowser struct {
-	calls      []string
-	responses  []platform.CapturedResponse
-	captureErr error
-	doErr      error
-	closeErr   error
+	calls          []string
+	responses      []platform.CapturedResponse
+	captureErr     error
+	doErr          error
+	closeErr       error
+	navQueue       [][]platform.CapturedResponse
+	scrollQueue    [][]platform.CapturedResponse
+	onLocation     func() any
+	onScroll       func() any
+	sessionCalls   []string
+	closedSessions []string
 
 	origin     string
 	captureURL string
@@ -47,6 +53,26 @@ func (f *fakeBrowser) CloseTab(ctx context.Context, origin string) error {
 	return f.closeErr
 }
 
+type fakeSessionBrowser struct {
+	*fakeBrowser
+}
+
+func (f *fakeSessionBrowser) DoSession(_ context.Context, sessionKey, origin string, fn func(platform.BrowserPage) error) error {
+	f.calls = append(f.calls, "DoSession:"+sessionKey+":"+origin)
+	f.sessionCalls = append(f.sessionCalls, sessionKey)
+	f.origin = origin
+	if f.doErr != nil {
+		return f.doErr
+	}
+	return fn(&fakePage{browser: f.fakeBrowser})
+}
+
+func (f *fakeSessionBrowser) CloseSession(_ context.Context, sessionKey string) error {
+	f.calls = append(f.calls, "CloseSession:"+sessionKey)
+	f.closedSessions = append(f.closedSessions, sessionKey)
+	return f.closeErr
+}
+
 type fakePage struct{ browser *fakeBrowser }
 
 func (p *fakePage) CaptureNavigate(ctx context.Context, rawURL string, match func(*url.URL) bool,
@@ -56,11 +82,30 @@ func (p *fakePage) CaptureNavigate(ctx context.Context, rawURL string, match fun
 	p.browser.match = match
 	p.browser.idle = idle
 	p.browser.timeout = timeout
+	if len(p.browser.navQueue) > 0 {
+		out := p.browser.navQueue[0]
+		p.browser.navQueue = p.browser.navQueue[1:]
+		return out, p.browser.captureErr
+	}
 	return p.browser.responses, p.browser.captureErr
 }
 
-func (p *fakePage) Capture(context.Context, func() error, func(*url.URL) bool,
-	time.Duration, time.Duration) ([]platform.CapturedResponse, error) {
+func (p *fakePage) Capture(_ context.Context, trigger func() error, match func(*url.URL) bool,
+	idle, timeout time.Duration) ([]platform.CapturedResponse, error) {
+	p.browser.calls = append(p.browser.calls, "Capture")
+	p.browser.match = match
+	p.browser.idle = idle
+	p.browser.timeout = timeout
+	if trigger != nil {
+		if err := trigger(); err != nil {
+			return nil, err
+		}
+	}
+	if len(p.browser.scrollQueue) > 0 {
+		out := p.browser.scrollQueue[0]
+		p.browser.scrollQueue = p.browser.scrollQueue[1:]
+		return out, p.browser.captureErr
+	}
 	return nil, errors.New("fake: 不应调用 Capture")
 }
 
@@ -68,7 +113,19 @@ func (p *fakePage) Navigate(context.Context, string) error {
 	return errors.New("fake: 不应直接 Navigate")
 }
 
-func (p *fakePage) Evaluate(context.Context, string) (any, error) {
+func (p *fakePage) Evaluate(_ context.Context, expression string) (any, error) {
+	switch expression {
+	case weiboLocationExpr:
+		if p.browser.onLocation != nil {
+			return p.browser.onLocation(), nil
+		}
+		return `{"origin":"https://weibo.com","pathname":"/u/42","scrollHeight":1200}`, nil
+	case weiboScrollStepExpr:
+		if p.browser.onScroll != nil {
+			return p.browser.onScroll(), nil
+		}
+		return float64(2400), nil
+	}
 	return nil, errors.New("fake: 不应直接 Evaluate")
 }
 
@@ -81,8 +138,9 @@ func (p *fakePage) Cookies(context.Context, string) (map[string]string, error) {
 }
 
 var (
-	_ platform.Browser     = (*fakeBrowser)(nil)
-	_ platform.BrowserPage = (*fakePage)(nil)
+	_ platform.Browser        = (*fakeBrowser)(nil)
+	_ platform.BrowserSession = (*fakeSessionBrowser)(nil)
+	_ platform.BrowserPage    = (*fakePage)(nil)
 )
 
 // testContext 固定 Now,便于断言 fetchedAt 与 URL 模板。

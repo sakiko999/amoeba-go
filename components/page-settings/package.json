@@ -1,0 +1,25 @@
+{
+  "name": "@mygo/page-settings",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "宿主设置页：全局外观与匿名模式、浏览器载具生命周期参数及双方案平台抓取策略。",
+  "scripts": {
+    "build": "vite build",
+    "pack": "bun run scripts/pack.ts"
+  },
+  "devDependencies": {
+    "@demo/ui": "workspace:*",
+    "@host/sdk": "workspace:*",
+    "platform-icons": "workspace:*",
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^6.1.1",
+    "lucide-react": "^1.69.0",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "tailwindcss": "^4.3.3",
+    "vite": "^8.3.6"
+  }
+}

@@ -24,7 +24,7 @@ func testContext(t *testing.T) *platform.ServiceContext {
 		Logf:  func(string, ...any) {},
 		HTTP:  platform.NewHostClient(),
 		Cache: cache,
-		Creds: platform.NewCredentials(t.TempDir() + "/credentials.json"),
+		Creds: platform.NewCredentials(nil),
 		JS:    platform.JSRunnerFunc(func(ctx context.Context, code, fn string, args []any) (any, error) { return nil, errors.New("no js") }),
 	}
 }

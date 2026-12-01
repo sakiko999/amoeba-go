@@ -9,14 +9,16 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"mygo-host/platform"
 )
 
 const (
-	userVideoChannelKey = "douyin:user_video"
-	userVideoPageSize   = "18"
+	userVideoChannelKey  = "douyin:user_video"
+	userSocialChannelKey = "douyin:user_social"
+	userVideoPageSize    = "18"
 )
 
 var (
@@ -25,16 +27,36 @@ var (
 )
 
 type userVideoChannelDef struct {
-	sc *platform.ServiceContext
+	sc         *platform.ServiceContext
+	socialMode bool
 }
 
 func userVideoChannel(sc *platform.ServiceContext) platform.DataChannel {
 	return &userVideoChannelDef{sc: sc}
 }
 
-func (c *userVideoChannelDef) Key() string         { return userVideoChannelKey }
-func (c *userVideoChannelDef) Name() string        { return "抖音个人投稿" }
-func (c *userVideoChannelDef) Kind() platform.Kind { return platform.KindVideo }
+func userSocialChannel(sc *platform.ServiceContext) platform.DataChannel {
+	return &userVideoChannelDef{sc: sc, socialMode: true}
+}
+
+func (c *userVideoChannelDef) Key() string {
+	if c.socialMode {
+		return userSocialChannelKey
+	}
+	return userVideoChannelKey
+}
+func (c *userVideoChannelDef) Name() string {
+	if c.socialMode {
+		return "抖音用户作品（视频与图文）"
+	}
+	return "抖音个人投稿"
+}
+func (c *userVideoChannelDef) Kind() platform.Kind {
+	if c.socialMode {
+		return platform.KindSocial
+	}
+	return platform.KindVideo
+}
 func (c *userVideoChannelDef) SourceInfoTpl() []platform.SourceInfoField {
 	return []platform.SourceInfoField{
 		{Key: "secUid", Label: "用户 sec_uid", Required: platform.Bool(true)},
@@ -42,12 +64,19 @@ func (c *userVideoChannelDef) SourceInfoTpl() []platform.SourceInfoField {
 }
 func (c *userVideoChannelDef) DefaultInfo() platform.SourceInfo { return nil }
 func (c *userVideoChannelDef) GetSource(info platform.SourceInfo) platform.DataSource {
-	return &userVideoSource{sc: c.sc, secUID: strings.TrimSpace(info["secUid"])}
+	return &userVideoSource{
+		sc:         c.sc,
+		secUID:     strings.TrimSpace(info["secUid"]),
+		sessionKey: strings.TrimSpace(info["sessionKey"]),
+		socialMode: c.socialMode,
+	}
 }
 
 type userVideoSource struct {
-	sc     *platform.ServiceContext
-	secUID string
+	sc         *platform.ServiceContext
+	secUID     string
+	sessionKey string
+	socialMode bool
 }
 
 func (s *userVideoSource) Fetch(ctx context.Context) (platform.FetchResult, error) {
@@ -63,32 +92,77 @@ func (s *userVideoSource) Fetch(ctx context.Context) (platform.FetchResult, erro
 	}, nil
 }
 
-func (s *userVideoSource) FetchMore(ctx context.Context, cursor string, _ int) (platform.FetchPage, error) {
-	if s.secUID == "" {
-		return platform.FetchPage{}, errors.New("douyin:user_video 需要 secUid")
+func douyinFetchMode(sc *platform.ServiceContext) platform.FetchMode {
+	if sc == nil {
+		return platform.FetchModeHTTP
 	}
-	return fetchUserPosts(ctx, s.sc, s.secUID, strings.TrimSpace(cursor))
+	return sc.Settings.PlatformFetchMode("douyin", platform.FetchModeHTTP)
 }
 
-func fetchUserPosts(ctx context.Context, sc *platform.ServiceContext, secUID, cursor string) (platform.FetchPage, error) {
-	resp, httpErr := fetchUserPostsHTTP(ctx, sc, secUID, cursor)
-	if httpErr != nil && (cursor == "" || cursor == "0") && sc.Browser != nil {
-		captured, capErr := captureUserPostsInBrowser(ctx, sc, secUID)
-		if capErr == nil {
-			resp = captured
-			httpErr = nil
-		} else {
-			return platform.FetchPage{}, capErr
+func (s *userVideoSource) FetchMore(ctx context.Context, cursor string, _ int) (platform.FetchPage, error) {
+	if s.secUID == "" {
+		return platform.FetchPage{}, errors.New("douyin 需要 secUid")
+	}
+	cursor = strings.TrimSpace(cursor)
+	if douyinFetchMode(s.sc) == platform.FetchModeBrowser {
+		return s.fetchMoreBrowser(ctx, cursor)
+	}
+	if strings.HasPrefix(cursor, douyinBrowserCursorPrefix) {
+		return platform.FetchPage{}, errors.New("抖音当前已设为 HTTP 方案，请刷新主页重新加载")
+	}
+	resp, err := fetchUserPostsHTTP(ctx, s.sc, s.secUID, cursor)
+	if err != nil {
+		return platform.FetchPage{}, err
+	}
+	return mapAwemePostPage(s.sc, resp, cursor, s.socialMode), nil
+}
+
+func (s *userVideoSource) fetchMoreBrowser(ctx context.Context, cursor string) (platform.FetchPage, error) {
+	if s.sc.Browser == nil {
+		return platform.FetchPage{}, fmt.Errorf("%w: 抖音当前已设为浏览器载具方案", platform.ErrBrowserUnavailable)
+	}
+	if strings.HasPrefix(cursor, douyinBrowserCursorPrefix) {
+		bs, ok := s.sc.Browser.(platform.BrowserSession)
+		if !ok {
+			return platform.FetchPage{}, fmt.Errorf("%w: 当前浏览器载具不支持会话滚动翻页", platform.ErrBrowserUnavailable)
+		}
+		startIdx, err := strconv.Atoi(strings.TrimPrefix(cursor, douyinBrowserCursorPrefix))
+		if err != nil || startIdx < 0 {
+			startIdx = 0
+		}
+		key := s.sessionKey
+		if key == "" {
+			key = "douyin:user_video:" + s.secUID
+		}
+		return fetchMoreUserPostsSession(ctx, s.sc, bs, key, s.secUID, startIdx, s.socialMode)
+	}
+	if s.sessionKey != "" {
+		if bs, ok := s.sc.Browser.(platform.BrowserSession); ok {
+			return captureUserPostsSession(ctx, s.sc, bs, s.sessionKey, s.secUID, s.socialMode)
 		}
 	}
-	if httpErr != nil {
-		return platform.FetchPage{}, httpErr
+	resp, err := captureUserPostsInBrowser(ctx, s.sc, s.secUID)
+	if err != nil {
+		return platform.FetchPage{}, err
 	}
+	return mapAwemePostPage(s.sc, resp, cursor, s.socialMode), nil
+}
+
+func mapAwemePostPage(sc *platform.ServiceContext, resp awemePostResp, cursor string, socialMode bool) platform.FetchPage {
 	items := make([]platform.Item, 0, len(resp.AwemeList))
 	fetchedAt := sc.NowMs()
 	for _, aweme := range resp.AwemeList {
+		if aweme.AwemeID == "" {
+			continue
+		}
+		if socialMode {
+			if item, ok := mapAwemeSocialItem(aweme, fetchedAt); ok {
+				items = append(items, item)
+			}
+			continue
+		}
 		streams := extractAwemeStreams(aweme)
-		if aweme.AwemeID == "" || len(streams) == 0 {
+		if len(streams) == 0 {
 			continue
 		}
 		videoStreamCache.put(aweme.AwemeID, streams, fetchedAt)
@@ -103,7 +177,7 @@ func fetchUserPosts(ctx context.Context, sc *platform.ServiceContext, secUID, cu
 	if hasMore {
 		page.Cursor = platform.Str(nextCursor)
 	}
-	return page, nil
+	return page
 }
 
 func fetchUserPostsHTTP(ctx context.Context, sc *platform.ServiceContext, secUID, cursor string) (awemePostResp, error) {
@@ -274,11 +348,161 @@ func firstURLStruct(u *awemeURL) string {
 	if u == nil {
 		return ""
 	}
-	for _, raw := range u.URLList {
+	return firstHTTPSURL(u.URLList)
+}
+
+func firstHTTPSURL(urls []string) string {
+	fallback := ""
+	for _, raw := range urls {
 		raw = strings.TrimSpace(raw)
-		if raw != "" {
+		if raw == "" {
+			continue
+		}
+		if strings.HasPrefix(raw, "https://") {
 			return raw
 		}
+		if strings.HasPrefix(raw, "http://") {
+			return "https://" + raw[7:]
+		}
+		if fallback == "" {
+			fallback = raw
+		}
 	}
-	return ""
+	return fallback
+}
+
+func mapAwemeSocialItem(a awemeRaw, fetchedAt int64) (platform.Item, bool) {
+	if len(a.Images) > 0 || a.AwemeType == 68 {
+		return mapAwemeNoteItem(a, fetchedAt)
+	}
+	streams := extractAwemeStreams(a)
+	if len(streams) == 0 {
+		return platform.Item{}, false
+	}
+	videoStreamCache.put(a.AwemeID, streams, fetchedAt)
+	item := mapAwemeItem(a, fetchedAt)
+	item.SourceID = userSocialChannelKey
+	item.Kind = platform.KindSocial
+	item.HasVideo = platform.Bool(true)
+	item.Video = platform.Str(streams[0].URL)
+	if desc := strings.TrimSpace(a.Desc); desc != "" {
+		item.Content = platform.Str(desc)
+	}
+	applyAwemeSocialStats(&item, a.Statistics)
+	if thumb := pickAwemeCover(a.Video); thumb != "" {
+		cover := platform.SocialImage{URL: thumb}
+		w, h := videoDimensions(a.Video)
+		if w > 0 && h > 0 {
+			cover.Width = platform.Int(w)
+			cover.Height = platform.Int(h)
+		}
+		item.Images = []platform.SocialImage{cover}
+	}
+	return item, true
+}
+
+func mapAwemeNoteItem(a awemeRaw, fetchedAt int64) (platform.Item, bool) {
+	imgs := make([]platform.SocialImage, 0, len(a.Images))
+	for _, rawImg := range a.Images {
+		u := firstHTTPSURL(rawImg.URLList)
+		if u == "" {
+			continue
+		}
+		si := platform.SocialImage{URL: u}
+		if rawImg.Width > 0 {
+			si.Width = platform.Int(rawImg.Width)
+		}
+		if rawImg.Height > 0 {
+			si.Height = platform.Int(rawImg.Height)
+		}
+		if rawImg.Video != nil {
+			if liveStreams := extractAwemeStreams(awemeRaw{Video: rawImg.Video}); len(liveStreams) > 0 {
+				si.LiveVideo = platform.Str(liveStreams[0].URL)
+			}
+		}
+		imgs = append(imgs, si)
+	}
+	if len(imgs) == 0 {
+		return platform.Item{}, false
+	}
+	desc := strings.TrimSpace(a.Desc)
+	title := cleanAwemeTitle(desc, a.AwemeID)
+	if desc == "" {
+		title = "抖音图文 " + a.AwemeID
+	}
+	item := platform.Item{
+		ID:        "douyin:note:" + a.AwemeID,
+		SourceID:  userSocialChannelKey,
+		Kind:      platform.KindSocial,
+		Title:     title,
+		URL:       platform.Str("https://www.douyin.com/note/" + a.AwemeID),
+		Content:   platform.StrOmit(desc),
+		Thumbnail: platform.Str(imgs[0].URL),
+		Images:    imgs,
+		FetchedAt: fetchedAt,
+	}
+	if a.CreateTime > 0 {
+		item.PublishedAt = platform.Int64(a.CreateTime * 1000)
+	}
+	if a.Author != nil {
+		item.Author = &platform.Author{
+			Name:   strings.TrimSpace(a.Author.Nickname),
+			Handle: platform.StrOmit(strings.TrimSpace(a.Author.SecUID)),
+			Avatar: platform.StrOmit(firstURLStruct(a.Author.AvatarThumb)),
+		}
+	}
+	applyAwemeSocialStats(&item, a.Statistics)
+	if a.Music != nil {
+		if audioURL := firstURLStruct(a.Music.PlayURL); audioURL != "" {
+			item.Audio = platform.Str(audioURL)
+			item.AudioTitle = platform.StrOmit(formatMusicTitle(a.Music))
+		}
+	}
+	return item, true
+}
+
+func applyAwemeSocialStats(item *platform.Item, st *awemeStats) {
+	if st == nil {
+		return
+	}
+	if st.DiggCount > 0 {
+		item.Likes = platform.Int(int(st.DiggCount))
+	}
+	if st.CommentCount > 0 {
+		item.Replies = platform.Int(int(st.CommentCount))
+	}
+	if st.ShareCount > 0 {
+		item.Reposts = platform.Int(int(st.ShareCount))
+	}
+}
+
+func videoDimensions(v *awemeVideo) (int, int) {
+	if v == nil {
+		return 0, 0
+	}
+	if v.Width > 0 && v.Height > 0 {
+		return v.Width, v.Height
+	}
+	if v.PlayAddr != nil && v.PlayAddr.Width > 0 && v.PlayAddr.Height > 0 {
+		return v.PlayAddr.Width, v.PlayAddr.Height
+	}
+	for _, b := range v.BitRate {
+		if b.PlayAddr != nil && b.PlayAddr.Width > 0 && b.PlayAddr.Height > 0 {
+			return b.PlayAddr.Width, b.PlayAddr.Height
+		}
+	}
+	return 0, 0
+}
+
+func formatMusicTitle(m *awemeMusicRaw) string {
+	title := strings.TrimSpace(m.Title)
+	author := strings.TrimSpace(m.Author)
+	switch {
+	case title != "" && author != "":
+		return title + " - " + author
+	case title != "":
+		return title
+	default:
+		return author
+	}
 }

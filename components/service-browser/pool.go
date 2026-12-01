@@ -1,8 +1,7 @@
 // 载具实例池:一个 profile 同一时刻至多一个载具进程(WebView2 user data
-// folder 不能并发),不同 profile 最多 4 个实例。任务结束先冷却 1 秒(给站点
-// 一个喘息窗口);冷却后保留最近使用的一个空闲实例,关闭其页面 target 回到
-// about:blank 空页释放页面资源,其余实例停进程。常驻实例让下一个任务不必再付
-// WebView2 冷启动。平台亲和由 profile 键保证(见 profile.go),不是调度启发式。
+// folder 不能并发),同平台多任务通过引用计数共享进程,并发与隔离由 Bridge 的
+// target keyLock 保证。空闲进程保持 about:blank 热备一段时间(避免短时间内冷启),
+// 超时或池满(max=4)时按 LRU 停进程释放内存。
 
 package browser
 
@@ -18,9 +17,8 @@ import (
 )
 
 const (
-	maxCarrierInstances  = 4
-	warmCarrierInstances = 1
-	carrierCooldown      = time.Second
+	maxCarrierInstances = 4
+	warmProcessIdleTTL  = 3 * time.Minute
 )
 
 // instance 是一个载具进程及其 CDP 连接。
@@ -28,8 +26,7 @@ type instance struct {
 	profile string
 	svc     *Service
 	bridge  *Bridge
-	stop    func() error                // 测试注入;nil 用 svc.Stop
-	reset   func(context.Context) error // 测试注入;nil 用 bridge.ResetIdle
+	stop    func() error // 测试注入;nil 用 svc.Stop
 }
 
 func (i *instance) stopCarrier() error {
@@ -39,25 +36,11 @@ func (i *instance) stopCarrier() error {
 	return i.svc.Stop()
 }
 
-// resetIdle 关闭全部页面 target,让进程留在基础空页上。
-func (i *instance) resetIdle(ctx context.Context) error {
-	if i.reset != nil {
-		return i.reset(ctx)
-	}
-	if i.bridge == nil {
-		return nil
-	}
-	return i.bridge.ResetIdle(ctx)
-}
-
 type pooled struct {
 	inst      *instance
-	busy      bool
+	refs      int
 	starting  bool
-	resetting bool // 正在回空页;期间新租约排队
-	blanked   bool // 已回到空页
-	lastEnd   time.Time
-	waiters   int
+	lastIdle  time.Time
 	stopTimer *time.Timer
 	// exited 标记 StopAll 已发生;启动完成后据此立刻停掉,不再入池。
 	exited bool
@@ -65,11 +48,10 @@ type pooled struct {
 
 // Pool 管理按 profile 隔离的载具进程集合。
 type Pool struct {
-	root     string
-	logf     func(string, ...any)
-	max      int
-	warm     int
-	cooldown time.Duration
+	root    string
+	logf    func(string, ...any)
+	max     int
+	warmTTL time.Duration
 
 	newInstance func(ctx context.Context, profile string) (*instance, error)
 
@@ -83,9 +65,8 @@ type Pool struct {
 func NewPool(root string, logf func(string, ...any)) *Pool {
 	p := &Pool{
 		root: root, logf: logf,
-		max: maxCarrierInstances, warm: warmCarrierInstances,
-		cooldown: carrierCooldown,
-		entries:  map[string]*pooled{}, wake: make(chan struct{}),
+		max: maxCarrierInstances, warmTTL: warmProcessIdleTTL,
+		entries: map[string]*pooled{}, wake: make(chan struct{}),
 	}
 	p.newInstance = p.startInstance
 	return p
@@ -100,7 +81,8 @@ func (p *Pool) startInstance(_ context.Context, profile string) (*instance, erro
 	return &instance{profile: profile, svc: svc, bridge: NewBridge(svc, p.logf)}, nil
 }
 
-// Lease 是一次任务对实例的独占占用;Release 后实例进入冷却/回收/常驻空页。
+// Lease 是调用方对平台载具进程的引用租约;同一 profile 可并发持有多个 Lease,
+// 最后一个 Release 后进程进入热备并在 warmTTL 到期后停止。
 type Lease struct {
 	pool    *Pool
 	profile string
@@ -111,63 +93,53 @@ type Lease struct {
 func (l *Lease) Bridge() *Bridge { return l.inst.bridge }
 func (l *Lease) Profile() string { return l.profile }
 func (l *Lease) Release()        { l.once.Do(l.release) }
+
 func (l *Lease) release() {
 	p := l.pool
 	p.mu.Lock()
 	e := p.entries[l.profile]
-	if e == nil || e.inst != l.inst || !e.busy {
+	if e == nil || e.inst != l.inst || e.refs <= 0 {
 		p.mu.Unlock()
 		return
 	}
-	e.busy = false
-	e.lastEnd = time.Now()
-	// 别的 profile 在等容量:立刻让位,不等冷却。
-	if p.waiters > e.waiters && len(p.entries) >= p.max {
+	e.refs--
+	if e.refs > 0 {
+		p.mu.Unlock()
+		return
+	}
+	e.lastIdle = time.Now()
+	if (p.waiters > 0 && len(p.entries) >= p.max) || p.warmTTL <= 0 {
 		delete(p.entries, l.profile)
 		p.wakeAllLocked()
 		p.mu.Unlock()
 		_ = l.inst.stopCarrier()
 		return
 	}
-	e.stopTimer = time.AfterFunc(p.cooldown, p.reapIdle)
+	if e.stopTimer != nil {
+		e.stopTimer.Stop()
+	}
+	e.stopTimer = time.AfterFunc(p.warmTTL, func() { p.reapWarm(l.profile, e) })
 	p.wakeAllLocked()
 	p.mu.Unlock()
 }
 
-// Acquire 为 profile 取一个空闲实例(必要时启动),按冷却排队。
+// Acquire 为 profile 获取一个载具进程租约;已有同 profile 实例直接共享。
 func (p *Pool) Acquire(ctx context.Context, profile string) (*Lease, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		p.mu.Lock()
-		e := p.entries[profile]
-		if e != nil {
-			if e.busy || e.starting || e.resetting {
-				err := p.waitLocked(ctx, e)
+		if e := p.entries[profile]; e != nil {
+			if e.starting {
+				err := p.waitEntryLocked(ctx, e)
 				p.mu.Unlock()
 				if err != nil {
 					return nil, err
 				}
 				continue
 			}
-			if wait := p.cooldown - time.Since(e.lastEnd); wait > 0 {
-				e.waiters++
-				p.waiters++
-				ch := p.wake
-				p.mu.Unlock()
-				err := waitCooldown(ctx, ch, wait)
-				p.mu.Lock()
-				e.waiters--
-				p.waiters--
-				p.mu.Unlock()
-				if err != nil {
-					return nil, err
-				}
-				continue
-			}
-			e.busy = true
-			e.blanked = false
+			e.refs++
 			if e.stopTimer != nil {
 				e.stopTimer.Stop()
 				e.stopTimer = nil
@@ -177,52 +149,173 @@ func (p *Pool) Acquire(ctx context.Context, profile string) (*Lease, error) {
 			return &Lease{pool: p, profile: profile, inst: inst}, nil
 		}
 		if len(p.entries) >= p.max {
-			ch := p.wake
-			p.waiters++
-			p.mu.Unlock()
-			err := waitCh(ctx, ch)
-			p.mu.Lock()
-			p.waiters--
-			p.mu.Unlock()
-			if err != nil {
+			if err := p.evictOrWaitLocked(ctx); err != nil {
 				return nil, err
 			}
 			continue
 		}
-		e = &pooled{starting: true}
-		p.entries[profile] = e
-		p.mu.Unlock()
-
-		inst, err := p.newInstance(ctx, profile)
-		if err == nil {
-			err = ctx.Err()
-		}
-		p.mu.Lock()
-		if e.exited {
-			// 启动期间宿主退出:该实例不能入池(池已清空),立即停掉。
-			delete(p.entries, profile)
-			p.wakeAllLocked()
-			p.mu.Unlock()
-			if inst != nil {
-				_ = inst.stopCarrier()
-			}
-			return nil, fmt.Errorf("browser: 宿主退出,取消 %s 载具启动", profile)
-		}
-		if err != nil {
-			delete(p.entries, profile)
-			p.wakeAllLocked()
-			p.mu.Unlock()
-			if inst != nil {
-				_ = inst.stopCarrier()
-			}
-			return nil, startupError(profile, err)
-		}
-		e.inst = inst
-		e.starting = false
-		e.busy = true
-		p.mu.Unlock()
-		return &Lease{pool: p, profile: profile, inst: inst}, nil
+		return p.startAndEnrollLocked(ctx, profile)
 	}
+}
+
+func (p *Pool) evictOrWaitLocked(ctx context.Context) error {
+	var victimProfile string
+	var victim *pooled
+	for prof, e := range p.entries {
+		if e.refs == 0 && !e.starting && (victim == nil || e.lastIdle.Before(victim.lastIdle)) {
+			victimProfile, victim = prof, e
+		}
+	}
+	if victim != nil {
+		if victim.stopTimer != nil {
+			victim.stopTimer.Stop()
+			victim.stopTimer = nil
+		}
+		delete(p.entries, victimProfile)
+		inst := victim.inst
+		p.wakeAllLocked()
+		p.mu.Unlock()
+		if inst != nil {
+			_ = inst.stopCarrier()
+		}
+		return nil
+	}
+	ch := p.wake
+	p.waiters++
+	p.mu.Unlock()
+	err := waitCh(ctx, ch)
+	p.mu.Lock()
+	p.waiters--
+	p.mu.Unlock()
+	return err
+}
+
+func (p *Pool) startAndEnrollLocked(ctx context.Context, profile string) (*Lease, error) {
+	e := &pooled{starting: true}
+	p.entries[profile] = e
+	p.mu.Unlock()
+
+	inst, err := p.newInstance(ctx, profile)
+	if err == nil {
+		err = ctx.Err()
+	}
+	p.mu.Lock()
+	if e.exited {
+		delete(p.entries, profile)
+		p.wakeAllLocked()
+		p.mu.Unlock()
+		if inst != nil {
+			_ = inst.stopCarrier()
+		}
+		return nil, fmt.Errorf("browser: 宿主退出,取消 %s 载具启动", profile)
+	}
+	if err != nil {
+		delete(p.entries, profile)
+		p.wakeAllLocked()
+		p.mu.Unlock()
+		if inst != nil {
+			_ = inst.stopCarrier()
+		}
+		return nil, startupError(profile, err)
+	}
+	e.inst = inst
+	e.starting = false
+	e.refs = 1
+	p.wakeAllLocked()
+	p.mu.Unlock()
+	return &Lease{pool: p, profile: profile, inst: inst}, nil
+}
+
+func (p *Pool) waitEntryLocked(ctx context.Context, _ *pooled) error {
+	ch := p.wake
+	p.waiters++
+	p.mu.Unlock()
+	err := waitCh(ctx, ch)
+	p.mu.Lock()
+	p.waiters--
+	return err
+}
+
+func (p *Pool) reapWarm(profile string, target *pooled) {
+	p.mu.Lock()
+	if p.entries[profile] != target || target.refs > 0 || target.starting || time.Since(target.lastIdle) < p.warmTTL {
+		p.mu.Unlock()
+		return
+	}
+	delete(p.entries, profile)
+	inst := target.inst
+	p.wakeAllLocked()
+	p.mu.Unlock()
+	if inst != nil {
+		_ = inst.stopCarrier()
+	}
+}
+
+// Configure 热更新最大实例数与热备超时,并按新策略整理当前空闲实例。
+func (p *Pool) Configure(maxInstances int, warmTTL time.Duration) {
+	maxInstances = min(max(maxInstances, 1), 8)
+	if warmTTL < 0 {
+		warmTTL = 0
+	}
+	p.mu.Lock()
+	p.max, p.warmTTL = maxInstances, warmTTL
+	victims := p.reconcileWarmLocked()
+	p.wakeAllLocked()
+	p.mu.Unlock()
+	for _, inst := range victims {
+		_ = inst.stopCarrier()
+	}
+}
+
+func (p *Pool) reconcileWarmLocked() []*instance {
+	var victims []*instance
+	type idleItem struct {
+		profile string
+		e       *pooled
+	}
+	var kept []idleItem
+	now := time.Now()
+	for prof, e := range p.entries {
+		if e.refs > 0 || e.starting {
+			continue
+		}
+		if e.stopTimer != nil {
+			e.stopTimer.Stop()
+			e.stopTimer = nil
+		}
+		elapsed := now.Sub(e.lastIdle)
+		if p.warmTTL == 0 || elapsed >= p.warmTTL {
+			delete(p.entries, prof)
+			if e.inst != nil {
+				victims = append(victims, e.inst)
+			}
+			continue
+		}
+		kept = append(kept, idleItem{prof, e})
+	}
+	if len(p.entries) > p.max && len(kept) > 0 {
+		slices.SortFunc(kept, func(a, b idleItem) int {
+			return a.e.lastIdle.Compare(b.e.lastIdle)
+		})
+		for _, it := range kept {
+			if len(p.entries) <= p.max {
+				break
+			}
+			delete(p.entries, it.profile)
+			if it.e.inst != nil {
+				victims = append(victims, it.e.inst)
+			}
+		}
+	}
+	for _, it := range kept {
+		if p.entries[it.profile] != it.e {
+			continue
+		}
+		remain := max(p.warmTTL-now.Sub(it.e.lastIdle), time.Millisecond)
+		prof, entry := it.profile, it.e
+		entry.stopTimer = time.AfterFunc(remain, func() { p.reapWarm(prof, entry) })
+	}
+	return victims
 }
 
 func startupError(profile string, err error) error {
@@ -232,102 +325,12 @@ func startupError(profile string, err error) error {
 	return fmt.Errorf("browser: 启动 %s 载具失败: %w", profile, err)
 }
 
-// waitLocked 让当前 Acquire 在同 profile 忙时排队;返回后调用方必须重试。
-func (p *Pool) waitLocked(ctx context.Context, e *pooled) error {
-	e.waiters++
-	p.waiters++
-	ch := p.wake
-	p.mu.Unlock()
-	err := waitCh(ctx, ch)
-	p.mu.Lock()
-	e.waiters--
-	p.waiters--
-	return err
-}
-
-// waitCh 等唤醒或 ctx 结束。
 func waitCh(ctx context.Context, ch <-chan struct{}) error {
 	select {
 	case <-ch:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
-	}
-}
-
-// waitCooldown 等冷却结束(或被其他状态变化唤醒后重试)。
-func waitCooldown(ctx context.Context, ch <-chan struct{}, d time.Duration) error {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ch:
-		return nil
-	case <-t.C:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-// reapIdle 整理冷却结束的空闲实例:保留最近使用的 warm 个常驻,并把它们
-// 关闭页面 target 回到空页;其余停进程。多次触发是幂等的,状态判断都在锁内,
-// 停进程/回空页在锁外进行。
-func (p *Pool) reapIdle() {
-	type idleEntry struct {
-		profile string
-		e       *pooled
-	}
-	p.mu.Lock()
-	now := time.Now()
-	var idle []idleEntry
-	for profile, e := range p.entries {
-		if e.busy || e.starting || e.waiters > 0 || now.Sub(e.lastEnd) < p.cooldown {
-			continue
-		}
-		idle = append(idle, idleEntry{profile, e})
-	}
-	if len(idle) == 0 {
-		p.mu.Unlock()
-		return
-	}
-	slices.SortFunc(idle, func(a, b idleEntry) int {
-		return b.e.lastEnd.Compare(a.e.lastEnd)
-	})
-	keep := min(p.warm, len(idle))
-	var victims []*instance
-	for _, it := range idle[keep:] {
-		if it.e.stopTimer != nil {
-			it.e.stopTimer.Stop()
-			it.e.stopTimer = nil
-		}
-		delete(p.entries, it.profile)
-		if it.e.inst != nil {
-			victims = append(victims, it.e.inst)
-		}
-	}
-	var blanks []idleEntry
-	for _, it := range idle[:keep] {
-		if it.e.blanked || it.e.resetting {
-			continue
-		}
-		it.e.resetting = true
-		blanks = append(blanks, it)
-	}
-	p.wakeAllLocked()
-	p.mu.Unlock()
-
-	for _, inst := range victims {
-		_ = inst.stopCarrier()
-	}
-	for _, it := range blanks {
-		_ = it.e.inst.resetIdle(context.Background())
-		p.mu.Lock()
-		if p.entries[it.profile] == it.e {
-			it.e.resetting = false
-			it.e.blanked = true
-		}
-		p.wakeAllLocked()
-		p.mu.Unlock()
 	}
 }
 
@@ -379,8 +382,9 @@ type InstanceStatus struct {
 	PID      int    `json:"pid,omitempty"`
 	Port     int    `json:"port,omitempty"`
 	Busy     bool   `json:"busy"`
+	Refs     int    `json:"refs,omitempty"`
 	Starting bool   `json:"starting,omitempty"`
-	Warm     bool   `json:"warm,omitempty"` // 空闲且已回到 about:blank 空页
+	Warm     bool   `json:"warm,omitempty"` // 空闲热备中(仅保留 about:blank)
 }
 
 // PoolStatus 是池的只读状态。
@@ -399,8 +403,8 @@ func (p *Pool) Status() PoolStatus {
 	snaps := make([]snap, 0, len(p.entries))
 	for profile, e := range p.entries {
 		item := InstanceStatus{
-			Profile: profile, Busy: e.busy, Starting: e.starting,
-			Warm: e.blanked && !e.busy && !e.starting && !e.resetting,
+			Profile: profile, Busy: e.refs > 0, Refs: e.refs, Starting: e.starting,
+			Warm: e.refs == 0 && !e.starting && e.inst != nil,
 		}
 		var svc *Service
 		if e.inst != nil {

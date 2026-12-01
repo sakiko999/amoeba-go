@@ -10,9 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"mygo-host/platform"
 )
+
+const categoryCacheTTL = 30 * time.Minute
 
 //go:embed component.json
 var manifestRaw []byte
@@ -34,6 +37,14 @@ type Opener interface {
 type Service struct {
 	opener Opener
 	gw     platform.OpCaller
+	cache  platform.CacheStore
+}
+
+// AttachCache 为直播发现服务注入统一缓存，以持久化低频变动的平台分区目录。
+func AttachCache(s *Service, store platform.CacheStore) {
+	if s != nil {
+		s.cache = store
+	}
 }
 
 // NewService 返回页面绑定 Service 与参与拓扑激活的组件包装。
@@ -99,7 +110,7 @@ type FetchParams struct {
 	Existing  int                 `json:"existing,omitempty"`
 }
 
-// Fetch 调用平台渠道取一页数据。
+// Fetch 调用平台渠道取一页数据；对平台分区目录启用统一短缓存。
 func (s *Service) Fetch(ctx context.Context, p FetchParams) (any, error) {
 	p.Namespace = strings.TrimSpace(p.Namespace)
 	p.Channel = strings.TrimSpace(p.Channel)
@@ -108,6 +119,16 @@ func (s *Service) Fetch(ctx context.Context, p FetchParams) (any, error) {
 	}
 	if s.gw == nil {
 		return nil, errors.New("live 未激活(缺网关调用面)")
+	}
+	cacheKey := ""
+	if p.Cursor == "" && strings.HasSuffix(p.Channel, ":categories") && s.cache != nil {
+		cacheKey = "live:cat:" + p.Namespace + ":" + p.Channel
+		if entry, hit, err := s.cache.Get(ctx, cacheKey); err == nil && hit {
+			var cached platform.FetchPage
+			if json.Unmarshal(entry.Payload, &cached) == nil {
+				return cached, nil
+			}
+		}
 	}
 	payload := struct {
 		Channel  string              `json:"channel"`
@@ -128,7 +149,34 @@ func (s *Service) Fetch(ctx context.Context, p FetchParams) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.gw.Call(ctx, p.Namespace+".fetch", raw)
+	res, err := s.gw.Call(ctx, p.Namespace+".fetch", raw)
+	if err == nil && cacheKey != "" {
+		if page, ok := normalizeLivePage(res); ok {
+			if encoded, mErr := json.Marshal(page); mErr == nil {
+				nowMs := time.Now().UnixMilli()
+				_ = s.cache.Set(ctx, platform.CacheEntry{
+					Key:       cacheKey,
+					Scope:     platform.CacheScopeKV,
+					Platform:  p.Namespace,
+					Payload:   encoded,
+					FetchedAt: nowMs,
+					ExpiresAt: nowMs + categoryCacheTTL.Milliseconds(),
+				})
+			}
+		}
+	}
+	return res, err
+}
+
+func normalizeLivePage(raw any) (platform.FetchPage, bool) {
+	switch v := raw.(type) {
+	case platform.FetchPage:
+		return v, true
+	case platform.FetchResult:
+		return platform.FetchPage{Items: v.Items, Total: v.Total, HasMore: v.HasMore, Cursor: v.Cursor}, true
+	default:
+		return platform.FetchPage{}, false
+	}
 }
 
 type OpenCategoryParams struct {
