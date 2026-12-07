@@ -2,8 +2,8 @@
 
 import { useState, type ReactElement } from "react";
 import { ArrowUpRight } from "lucide-react";
-import { platformColor, platformName } from "platform-icons";
-import { MediaCover } from "../patterns";
+import { platformCssColor, platformName } from "platform-icons";
+import { MediaCover, StudioCard } from "../patterns";
 import { openCategory } from "./api";
 import type { FeedItem } from "./types";
 
@@ -16,7 +16,7 @@ export function CategoryCard({
 }): ReactElement {
   const [error, setError] = useState<string | null>(null);
   const target = categoryTargetOf(item);
-  const color = platformColor(namespace);
+  const color = platformCssColor(namespace);
   const name = platformName(namespace);
 
   const onOpen = (): void => {
@@ -33,21 +33,12 @@ export function CategoryCard({
   };
 
   return (
-    <article
-      className={
-        "group relative flex flex-col overflow-hidden rounded-2xl border border-border/80 bg-card/90 shadow-xs transition-all" +
-        (target !== null
-          ? " hover:-translate-y-0.5 hover:border-border hover:shadow-md focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/40"
-          : " opacity-75")
-      }
+    <StudioCard
+      interactive={target !== null}
+      accentColor={color}
+      glow
+      className={target !== null ? "flex flex-col" : "flex flex-col opacity-75"}
     >
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-12 -right-12 size-32 rounded-full opacity-15 blur-2xl transition-opacity duration-300 group-hover:opacity-35"
-        style={{
-          background: `radial-gradient(circle, ${color}, transparent 70%)`,
-        }}
-      />
 
       <MediaCover
         src={item.thumbnail}
@@ -86,7 +77,7 @@ export function CategoryCard({
 
         {error !== null && <p className="text-xs text-destructive">{error}</p>}
       </div>
-    </article>
+    </StudioCard>
   );
 }
 

@@ -2,12 +2,13 @@
 
 import { useState, type ReactElement } from "react";
 import { Play, Users } from "lucide-react";
-import { platformColor, platformName } from "platform-icons";
+import { platformCssColor, platformName } from "platform-icons";
 import { Button } from "../components/ui/button";
 import {
   formatCompactCount,
   LiveStatusBadge,
   MediaCover,
+  StudioCard,
 } from "../patterns";
 import { openProfile, play } from "./api";
 import type { FeedItem } from "./types";
@@ -23,8 +24,8 @@ export function LiveCard({
 }): ReactElement {
   const [error, setError] = useState<string | null>(null);
   const name = platformName(namespace, label);
-  const color = platformColor(namespace);
-  const image = item.thumbnail ?? item.author?.avatar;
+  const color = platformCssColor(namespace);
+  const image = item.thumbnail || item.author?.avatar;
 
   const actions = [
     { run: () => play(item, namespace), label: "进入直播间", show: item.url !== undefined },
@@ -41,14 +42,12 @@ export function LiveCard({
   };
 
   return (
-    <article className="group relative flex w-full flex-col gap-3 overflow-hidden rounded-2xl border border-border/80 bg-card/90 p-3.5 shadow-xs transition-all hover:border-border hover:shadow-md">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-12 -right-12 size-32 rounded-full opacity-15 blur-2xl transition-opacity duration-300 group-hover:opacity-35"
-        style={{
-          background: `radial-gradient(circle, ${color}, transparent 70%)`,
-        }}
-      />
+    <StudioCard
+      interactive
+      accentColor={color}
+      glow
+      className="flex w-full flex-col gap-3 p-3.5"
+    >
 
       <button
         type="button"
@@ -101,6 +100,6 @@ export function LiveCard({
         {item.liveStatus === "offline" && <LiveStatusBadge status="offline" />}
       </div>
       {error !== null && <p className="relative line-clamp-1 text-xs text-destructive">{error}</p>}
-    </article>
+    </StudioCard>
   );
 }

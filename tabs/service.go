@@ -1,5 +1,5 @@
-// TabsService 是暴露给 chrome 页面的绑定服务：window.mygo.call("Tabs.*")。
-// 方法名转驼峰后即页面侧 API（Kinds→kinds、ToggleTheme→toggleTheme）。
+// TabsService 是暴露给页面组件的绑定服务：window.mygo.call("Tabs.*")。
+// 方法名转驼峰后即页面侧 API（SetTitle→setTitle、ToggleTheme→toggleTheme）。
 // Manager 在 Bind 之前构造注入：mygo.Bind 会校验全部导出方法的参数类型必须是
 // JSON 可编码的，所以管理器只能经构造函数传入，不能作为导出方法参数。
 package tabs
@@ -35,10 +35,14 @@ func (s *Service) SystemInfo(ctx context.Context) (SystemInfo, error) {
 	return SystemInfo{Platform: runtime.GOOS, Arch: runtime.GOARCH, CPUs: runtime.NumCPU(), Electron: "—", Chrome: "—", Node: "—"}, nil
 }
 
-func (s *Service) Chrome(ctx context.Context) (ChromeInfo, error) { return s.mgr.ChromeInfo(), nil }
-
 func (s *Service) SetTitle(ctx context.Context, instanceID, title string) error {
 	s.mgr.SetTitle(instanceID, title)
+	return nil
+}
+
+// Ready 由前端页面首帧绘制完成后调用，通知宿主平滑撤除加载遮罩。
+func (s *Service) Ready(ctx context.Context, instanceID string) error {
+	s.mgr.MarkReady(instanceID)
 	return nil
 }
 
@@ -64,24 +68,6 @@ func (s *Service) Close(ctx context.Context, instanceID string) error {
 
 func (s *Service) Move(ctx context.Context, instanceID, overInstanceID string) error {
 	s.mgr.Move(instanceID, overInstanceID)
-	return nil
-}
-
-// PopupNewTabMenu 对应 chrome 的 “+” 按钮：弹出宿主原生菜单并新建页面。
-func (s *Service) PopupNewTabMenu(ctx context.Context) error {
-	s.mgr.PopupNewTabMenu()
-	return nil
-}
-
-// PopupTabMenu 对应 tab 的右键：弹出宿主原生菜单（关闭/关闭其他/关闭右侧）。
-func (s *Service) PopupTabMenu(ctx context.Context, instanceID string) error {
-	s.mgr.PopupTabMenu(instanceID)
-	return nil
-}
-
-// PopupDebugMenu 对应 chrome 的调试按钮：选择当前页面或 Tab 条的 webview。
-func (s *Service) PopupDebugMenu(ctx context.Context) error {
-	s.mgr.PopupDebugMenu()
 	return nil
 }
 

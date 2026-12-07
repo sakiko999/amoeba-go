@@ -9,8 +9,9 @@ import {
   MediaCover,
   ProgressBar,
   SectionHeader,
+  Spinner,
 } from "@demo/ui";
-import { Film, Loader2 } from "lucide-react";
+import { Film } from "lucide-react";
 import { videos, type ProfileVideo } from "./host";
 import { usePaginatedFeed } from "./usePaginatedFeed";
 
@@ -47,7 +48,7 @@ export function VideoSection({
         count={items.length > 0 ? `${items.length} 条` : undefined}
         meta={
           loading === "first" ? (
-            <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
+            <Spinner className="size-3.5 text-muted-foreground" />
           ) : undefined
         }
       />
@@ -92,13 +93,13 @@ export function VideoSection({
           <Button
             variant="outline"
             size="sm"
-            className="min-w-28"
+            className="min-w-28 rounded-xl"
             disabled={loading !== null}
             onClick={loadMore}
           >
             {loading === "more" ? (
               <>
-                <Loader2 className="size-3.5 animate-spin" />
+                <Spinner className="size-3.5" />
                 加载中…
               </>
             ) : (

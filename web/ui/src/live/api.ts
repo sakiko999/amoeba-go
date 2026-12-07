@@ -47,10 +47,10 @@ export async function liveTarget(): Promise<OpenCategoryParams | null> {
   return (await bridge().call("Live.Target", id)) as OpenCategoryParams | null;
 }
 
-export function onOpenCategory(callback: (target: OpenCategoryParams) => void): void {
+export function onOpenCategory(callback: (target: OpenCategoryParams) => void): () => void {
   const id = window.tab?.instanceId;
-  if (id === undefined) return;
-  bridge().on("live.open", (payload) => {
+  if (id === undefined) return () => {};
+  return bridge().on("live.open", (payload) => {
     const target = payload as OpenCategoryParams;
     if (target.instanceId === id) callback(target);
   });

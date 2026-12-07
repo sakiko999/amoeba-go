@@ -16,6 +16,7 @@ const pageBridge = `(function () {
       instanceId,
       kind,
       setTitle: (title) => { void call("SetTitle", instanceId, title); },
+      ready: () => { void call("Ready", instanceId); },
       close: () => { void call("Close", instanceId); },
       ping: (value) => call("Ping", instanceId, value),
       systemInfo: () => call("SystemInfo"),

@@ -2,7 +2,7 @@
  * vite 配置：React 19 + Tailwind 4，纯 renderer 单页（与 page-search 同构）。
  *
  * 共享层：pack 时（PAGE_VENDOR_EXTERNAL=1 且 page-vendor manifest 存在）把
- * react/@demo/ui external 掉，import map + CSP hash 由插件构建期注入 index.html
+ * react/react-dom external 掉，import map + CSP hash 由插件构建期注入 index.html
  * （vendor://）；未构建共享层时全内联。hls.js/dashjs/mpegts.js 体积大，一律进
  * 页面自己的 chunk（按需动态 import，见 player/hooks/useMediaStream.ts）。
  */
@@ -22,7 +22,6 @@ const SHARED_EXTERNAL = [
   "react/jsx-runtime",
   "react-dom",
   "react-dom/client",
-  "@demo/ui",
 ];
 
 const vendorManifest =

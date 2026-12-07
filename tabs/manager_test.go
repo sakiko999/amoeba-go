@@ -3,6 +3,7 @@ package tabs
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 
@@ -54,22 +55,6 @@ func TestAutoplayPolicy(t *testing.T) {
 	}
 	if got := backgroundThrottlingPolicy("search"); got != mygo.ThrottlingOn {
 		t.Fatalf("other page background throttling = %v, want ThrottlingOn", got)
-	}
-}
-
-func TestDebugMenuTarget(t *testing.T) {
-	m := NewManager(nil, nil)
-	if got := m.debugTarget(); got != "" {
-		t.Fatalf("debugTarget() = %q without pages, want empty", got)
-	}
-	m.entries["page-1"] = &entry{instanceID: "page-1"}
-	m.active = "page-1"
-	if got := m.debugTarget(); got != "page-1" {
-		t.Fatalf("debugTarget() = %q, want page-1", got)
-	}
-	m.active = "missing"
-	if got := m.debugTarget(); got != "" {
-		t.Fatalf("debugTarget() = %q for missing active tab, want empty", got)
 	}
 }
 
@@ -155,4 +140,60 @@ func TestCloseNotifiesProfileCloseOnlyForProfileTab(t *testing.T) {
 	if len(closed) != 1 || closed[0] != "profile-2" {
 		t.Fatalf("关闭 profile tab 应触发 OnProfileClose(profile-2), got=%v", closed)
 	}
+}
+
+func TestTabNavigationAndCloseActive(t *testing.T) {
+	m := NewManager(nil, nil)
+	m.entries["t-1"] = newTestEntry("t-1", "home", "首页", "#7aa2f7", false)
+	m.entries["t-2"] = newTestEntry("t-2", "search", "搜索", "#9ece6a", false)
+	m.entries["t-3"] = newTestEntry("t-3", "settings", "设置", "#6366f1", false)
+	m.order = []string{"t-1", "t-2", "t-3"}
+	m.active = "t-1"
+
+	m.ActivateNext(1)
+	if m.active != "t-2" {
+		t.Fatalf("ActivateNext(1) = %q, want t-2", m.active)
+	}
+	m.ActivateNext(-1)
+	if m.active != "t-1" {
+		t.Fatalf("ActivateNext(-1) = %q, want t-1", m.active)
+	}
+	m.ActivateNext(-1)
+	if m.active != "t-3" {
+		t.Fatalf("ActivateNext(-1) wrap = %q, want t-3", m.active)
+	}
+
+	m.ActivateIndex(0)
+	if m.active != "t-1" {
+		t.Fatalf("ActivateIndex(0) = %q, want t-1", m.active)
+	}
+	m.ActivateIndex(8)
+	if m.active != "t-3" {
+		t.Fatalf("ActivateIndex(8) = %q, want last tab t-3", m.active)
+	}
+
+	m.CloseActive()
+	if m.active != "t-2" || len(m.order) != 2 {
+		t.Fatalf("CloseActive() active=%q order=%v, want t-2 and len 2", m.active, m.order)
+	}
+}
+
+func TestMarkReadyIdempotent(t *testing.T) {
+	m := NewManager(nil, nil)
+	e := newTestEntry("home-1", "home", "首页", "#7aa2f7", true)
+	fired := false
+	e.readyTimer = time.AfterFunc(time.Hour, func() { fired = true })
+	m.entries["home-1"] = e
+	m.order = []string{"home-1"}
+
+	m.MarkReady("home-1")
+	if e.loading || e.loadingSig.Peek() {
+		t.Fatal("MarkReady 后 loading 状态应变为 false")
+	}
+	if e.readyTimer != nil || fired {
+		t.Fatal("MarkReady 应停止并清空 readyTimer")
+	}
+	// 重复调用应幂等且不 panic，不存在的 id 也应安全忽略
+	m.MarkReady("home-1")
+	m.MarkReady("missing")
 }

@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	heartbeatMs          = 60000
+	heartbeatMs          = 30000
 	maxCredentialRefresh = 3
 )
 
@@ -179,58 +179,102 @@ func danmuFields(info []any) (string, string, int) {
 	return text, user, color
 }
 
-// danmuCred 一次 getDanmuInfo 的结果（token 有寿命，重连前须刷新）。
-type danmuCred struct {
+type danmuHost struct {
 	host    string
 	wssPort int
-	token   string
-	uid     int
-	buvid3  string
+}
+
+// danmuCred 一次 getDanmuInfo 的结果（token 有寿命，重连前须刷新）。
+type danmuCred struct {
+	hosts  []danmuHost
+	roomID int
+	token  string
+	uid    int
+	buvid3 string
+}
+
+func (d danmuCred) hostAt(idx int) danmuHost {
+	return d.hosts[idx%len(d.hosts)]
 }
 
 type liveCreds struct {
-	mu  sync.Mutex
-	cur danmuCred
+	mu      sync.Mutex
+	cur     danmuCred
+	hostIdx int
 }
 
-func (l *liveCreds) get() danmuCred {
+func (l *liveCreds) current() (danmuCred, int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.cur
+	return l.cur, l.hostIdx
 }
 
-func (l *liveCreds) set(c danmuCred) {
+func (l *liveCreds) update(c danmuCred) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.cur = c
+	l.hostIdx++
+}
+
+func (c *client) resolveRealRoomID(ctx context.Context, roomID string, cookie *string) string {
+	n, err := strconv.Atoi(roomID)
+	if err != nil || n <= 0 || n >= 100000 {
+		return roomID
+	}
+	raw, _, err := c.getJSON(ctx, "https://api.live.bilibili.com/room/v1/Room/room_init?id="+roomID,
+		reqOptions{Referer: liveBase + "/", Cookie: cookie})
+	if err != nil {
+		return roomID
+	}
+	var resp struct {
+		Data *struct {
+			RoomID *float64 `json:"room_id"`
+		} `json:"data"`
+	}
+	if platform.UnmarshalJSON(raw, &resp) == nil && resp.Data != nil && resp.Data.RoomID != nil && *resp.Data.RoomID > 0 {
+		return strconv.Itoa(int(*resp.Data.RoomID))
+	}
+	return roomID
 }
 
 func (c *client) getDanmuInfo(ctx context.Context, roomID string, cookie *string) (danmuCred, error) {
-	// 认证帧身份只用调用方显式 cookie（TS 同：未传/空串 = 匿名 uid=0 +
-	// 匿名指纹 buvid3，不掺 provider 登录态）；HTTP 链由 signWeb/getJSON
-	// 内部各自三档解析，登录 cookie 可用。
+	// 统一按最终生效 Cookie 计算 uid / buvid3 并签名请求，确保认证帧与 token 身份一致。
+	resolved := c.resolveCookie(cookie)
 	uid := 0
-	if cookie != nil && *cookie != "" {
-		explicit := *cookie
-		if v, err := c.navMid(ctx, &explicit); err == nil {
+	if resolved != "" {
+		if v, err := c.navMid(ctx, &resolved); err == nil {
 			uid = v
 		}
 	}
-	buvid3 := extractCookie(deref(cookie), "buvid3")
+	buvid3 := extractCookie(resolved, "buvid3")
 	if buvid3 == "" {
 		if v, err := c.anonBuvid3(ctx); err == nil {
 			buvid3 = v
 		}
 	}
-	signed, err := c.signWeb(ctx, "id="+roomID, cookie)
+	realRoomID := c.resolveRealRoomID(ctx, roomID, &resolved)
+	signed, err := c.signWeb(ctx, "id="+realRoomID+"&type=0", &resolved)
 	if err != nil {
 		return danmuCred{}, err
 	}
 	url := "https://api.live.bilibili.com/xlive/web-room/v1/index/getDanmuInfo?" + signed
-	raw, _, err := c.getJSON(ctx, url, reqOptions{Referer: liveBase + "/", Cookie: cookie})
+	raw, _, err := c.getJSON(ctx, url, reqOptions{
+		Referer: liveBase + "/",
+		Buvid:   !hasBuvid3(resolved),
+		Cookie:  &resolved,
+	})
 	if err != nil {
 		return danmuCred{}, err
 	}
+	hosts, token := parseDanmuHosts(raw)
+	if len(hosts) == 0 || token == "" {
+		return danmuCred{}, fmt.Errorf("bili:live danmaku: no host/token for room %s", roomID)
+	}
+	roomNum, _ := strconv.Atoi(realRoomID)
+	return danmuCred{hosts: hosts, roomID: roomNum, token: token, uid: uid, buvid3: buvid3}, nil
+}
+
+func parseDanmuHosts(raw platform.RawJSON) ([]danmuHost, string) {
 	var resp struct {
 		Data *struct {
 			Token    *string `json:"token"`
@@ -240,21 +284,22 @@ func (c *client) getDanmuInfo(ctx context.Context, roomID string, cookie *string
 			} `json:"host_list"`
 		} `json:"data"`
 	}
-	if err := platform.UnmarshalJSON(raw, &resp); err != nil {
-		return danmuCred{}, err
+	if platform.UnmarshalJSON(raw, &resp) != nil || resp.Data == nil {
+		return nil, ""
 	}
-	host, token, wssPort := "", "", 443
-	if resp.Data != nil && len(resp.Data.HostList) > 0 {
-		host = deref(resp.Data.HostList[0].Host)
-		if resp.Data.HostList[0].WssPort != nil {
-			wssPort = int(*resp.Data.HostList[0].WssPort)
+	hosts := make([]danmuHost, 0, len(resp.Data.HostList))
+	for _, h := range resp.Data.HostList {
+		host := deref(h.Host)
+		if host == "" {
+			continue
 		}
-		token = deref(resp.Data.Token)
+		port := 443
+		if h.WssPort != nil && *h.WssPort > 0 {
+			port = int(*h.WssPort)
+		}
+		hosts = append(hosts, danmuHost{host: host, wssPort: port})
 	}
-	if host == "" || token == "" {
-		return danmuCred{}, fmt.Errorf("bili:live danmaku: no host/token for room %s", roomID)
-	}
-	return danmuCred{host: host, wssPort: wssPort, token: token, uid: uid, buvid3: buvid3}, nil
+	return hosts, deref(resp.Data.Token)
 }
 
 // liveDanmakuStream 订阅时 getDanmuInfo → 建 WS（认证 → 心跳 → 收弹幕），退订断开。
@@ -275,25 +320,26 @@ func (c *client) liveDanmakuStream(roomID string, cookie *string) platform.Danma
 				if err != nil {
 					return false, err
 				}
-				creds.set(next)
+				creds.update(next)
 				return true, nil
 			}
 			return platform.CreateWSStream(context.Background(), platform.WSStreamOptions{
 				URL: func() string {
-					cur := creds.get()
-					return fmt.Sprintf("wss://%s:%d/sub", cur.host, cur.wssPort)
+					cur, idx := creds.current()
+					h := cur.hostAt(idx)
+					return fmt.Sprintf("wss://%s:%d/sub", h.host, h.wssPort)
 				},
+				Headers: map[string]string{"User-Agent": bilibiliUA, "Origin": liveBase},
 				Refresh: refresh,
 				OnOpen: func(conn *platform.WSConn) {
-					cur := creds.get()
-					roomNum, _ := strconv.Atoi(roomID)
+					cur, _ := creds.current()
 					payload := map[string]any{
-						"uid": cur.uid, "roomid": roomNum, "protover": 2,
+						"uid": cur.uid, "roomid": cur.roomID, "protover": 2,
 						"buvid": cur.buvid3, "platform": "web", "type": 2, "key": cur.token,
 					}
-					_ = conn.Write(biliFrame(7, payload, 0))
+					_ = conn.Write(biliFrame(7, payload, 1))
 				},
-				Heartbeat:   func() []byte { return biliFrame(2, map[string]any{}, 0) },
+				Heartbeat:   func() []byte { return biliFrame(2, map[string]any{}, 1) },
 				HeartbeatMs: heartbeatMs,
 				OnMessage: func(data []byte, _ *platform.WSConn) ([]platform.DanmakuItem, error) {
 					return parseBiliDanmakuFrame(data)

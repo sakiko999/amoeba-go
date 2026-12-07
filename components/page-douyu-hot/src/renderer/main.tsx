@@ -1,6 +1,5 @@
-import { LivePage } from "@demo/ui/live";
-import { mountPage } from "./mount";
+import { LivePage, mountThemedPage } from "@demo/ui/live";
 
 import "./styles.css";
 
-mountPage(<LivePage namespace="douyu" title="斗鱼直播热门" hotKey="live:douyu:hot" />);
+mountThemedPage(<LivePage namespace="douyu" title="斗鱼直播热门" hotKey="live:douyu:hot" />);

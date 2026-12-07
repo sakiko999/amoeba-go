@@ -3,12 +3,10 @@
  */
 
 import { useState, type ReactElement } from "react";
-import { formatCompactCount } from "@demo/ui";
+import { formatCompactCount, formatRelativeTime, UserAvatar } from "@demo/ui";
 import { Heart, MessageCircle, Music2, Play, Repeat2 } from "lucide-react";
-import { PlatformIcon } from "platform-icons";
+import { PlatformIcon, platformCssColor } from "platform-icons";
 import {
-  formatRelativeTime,
-  resolveAccent,
   socialRatio,
   type SocialEntry,
   type SocialImage,
@@ -16,7 +14,6 @@ import {
 
 interface SocialCardProps {
   entry: SocialEntry;
-  isDark: boolean;
   onOpenDetail: (entry: SocialEntry) => void;
   onOpenAuthor: (entry: SocialEntry) => void;
 }
@@ -33,12 +30,11 @@ function mosaicOrient(count: number, ratio: number): "rows" | "cols" {
 
 export function SocialCard({
   entry,
-  isDark,
   onOpenDetail,
   onOpenAuthor,
 }: SocialCardProps): ReactElement {
   const { item } = entry;
-  const accent = resolveAccent(entry.platform, isDark);
+  const accent = platformCssColor(entry.platform);
   const imgs = item.images ?? [];
   const fallbackCover = item.poster || item.thumbnail;
   const displayImages: SocialImage[] =
@@ -82,7 +78,7 @@ export function SocialCard({
             onClick={() => onOpenAuthor(entry)}
             className="relative z-1 inline-flex min-w-0 items-center gap-1.5 rounded-md py-0.5 pr-1 text-left transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
           >
-            <AuthorAvatar src={avatar} name={authorName} accent={accent} />
+            <UserAvatar src={avatar} name={authorName} accentColor={accent} size="xs" />
             <span className="truncate font-medium text-foreground/85">{authorName}</span>
             <PlatformIcon namespace={entry.platform} />
           </button>
@@ -203,37 +199,6 @@ function MosaicTile({
         </span>
       )}
       {extra > 0 && <span className="smosaic-more tabular-nums">+{extra}</span>}
-    </span>
-  );
-}
-
-function AuthorAvatar({
-  src,
-  name,
-  accent,
-}: {
-  src?: string;
-  name: string;
-  accent: string;
-}): ReactElement {
-  const [failed, setFailed] = useState(false);
-  if (src !== undefined && src !== "" && !failed) {
-    return (
-      <img
-        src={src}
-        alt=""
-        referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
-        className="size-5 shrink-0 rounded-full object-cover ring-1 ring-border/70"
-      />
-    );
-  }
-  return (
-    <span
-      className="flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold text-white"
-      style={{ backgroundColor: accent }}
-    >
-      {name.slice(0, 1)}
     </span>
   );
 }

@@ -18,6 +18,7 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
+  UserAvatar,
 } from "@demo/ui";
 import { Check, Play, Plus, Radio, Search, UserRound, Users } from "lucide-react";
 import { PlatformIcon } from "platform-icons";
@@ -35,7 +36,7 @@ import {
   type ProfileTarget,
   type SubscribedEntity,
 } from "./host";
-import { platformColor, platformName } from "./platforms";
+import { platformCssColor, platformName } from "./platforms";
 import { SocialSection } from "./SocialSection";
 import { VideoSection } from "./VideoSection";
 
@@ -84,7 +85,7 @@ export function App(): ReactElement {
           description="在「聚合搜索」或直播列表中点击主播卡片或作者名，即可查看该创作者的资料、实时直播间与往期回看。"
           className="border-border/80 bg-card/80 shadow-xs backdrop-blur-sm"
           action={
-            <Button size="sm" onClick={() => void openSearch()}>
+            <Button size="sm" className="rounded-xl" onClick={() => void openSearch()}>
               <Search className="size-3.5" />
               打开聚合搜索
             </Button>
@@ -153,7 +154,7 @@ function ProfileView({ target }: { target: ProfileTarget }): ReactElement {
   );
 
   const name = platformName(target.platform);
-  const color = platformColor(target.platform);
+  const color = platformCssColor(target.platform);
   const sections = resolveSections(target);
   const supportsLive = sections.includes("live");
   const supportsVideo = sections.includes("video");
@@ -182,19 +183,9 @@ function ProfileView({ target }: { target: ProfileTarget }): ReactElement {
       )}
       {supportsVideo && supportsSocial ? (
         <Tabs defaultValue="video" activationMode="manual" className="gap-5">
-          <TabsList variant="line" className="flex-nowrap border-b border-border/70 pb-1">
-            <TabsTrigger
-              value="video"
-              className="flex-none px-3 py-1.5 after:border-b-2 after:border-current after:bg-transparent"
-            >
-              个人投稿
-            </TabsTrigger>
-            <TabsTrigger
-              value="social"
-              className="flex-none px-3 py-1.5 after:border-b-2 after:border-current after:bg-transparent"
-            >
-              动态
-            </TabsTrigger>
+          <TabsList variant="line">
+            <TabsTrigger value="video">个人投稿</TabsTrigger>
+            <TabsTrigger value="social">动态</TabsTrigger>
           </TabsList>
           <TabsContent value="video">
             <VideoSection
@@ -242,12 +233,6 @@ function ProfileHero({
   subBusy: boolean;
   onToggleSubscribe: () => void;
 }): ReactElement {
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
-
-  const showAvatar =
-    target.avatar !== undefined &&
-    target.avatar !== "" &&
-    failedSrc !== target.avatar;
   const idLabel =
     target.roomId !== undefined && target.roomId !== ""
       ? `房号 ${target.roomId}`
@@ -273,22 +258,14 @@ function ProfileHero({
       />
 
       <div className="relative flex flex-wrap items-center gap-4 sm:gap-5">
-        <div
-          className="flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-full text-2xl font-bold text-white/95 ring-2 ring-background shadow-md"
-          style={{ backgroundColor: accentColor }}
-        >
-          {showAvatar ? (
-            <img
-              src={target.avatar}
-              alt={target.name}
-              referrerPolicy="no-referrer"
-              className="size-full object-cover"
-              onError={() => setFailedSrc(target.avatar ?? null)}
-            />
-          ) : (
-            target.name.slice(0, 1)
-          )}
-        </div>
+        <UserAvatar
+          src={target.avatar}
+          name={target.name}
+          alt={target.name}
+          accentColor={accentColor}
+          size="xl"
+          ringTone="background"
+        />
         <div className="flex min-w-0 flex-1 flex-col gap-2">
           <p className="text-[11px] font-semibold tracking-wider text-primary uppercase">
             Creator Profile

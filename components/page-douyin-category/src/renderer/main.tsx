@@ -1,8 +1,7 @@
-import { LiveCategoryPage } from "@demo/ui/live";
-import { mountPage } from "./mount";
+import { LiveCategoryPage, mountThemedPage } from "@demo/ui/live";
 
 import "./styles.css";
 
-mountPage(
+mountThemedPage(
   <LiveCategoryPage namespace="douyin" title="抖音直播分区" categoryKey="live:douyin:categories" />,
 );

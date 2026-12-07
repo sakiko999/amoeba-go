@@ -28,11 +28,10 @@ components/            内置组件（目录名按类型前缀，manifest 里的
 platform/              运行时共享层（HTTP/缓存/凭证/WS 弹幕/MPD/搜索契约）
 registry/              组件注册表（page:// 与 vendor:// 静态服务、manifest 校验、HTML 重写）
 services/              组件装配（Kahn 拓扑激活，编译期工厂清单）
-tabs/                  tab 生命周期、原生视图（loading/空态/错误页）与菜单
-scripts/               构建编排（build.ts：chrome + 页面自动发现 + go，dev/build 子命令）
+tabs/                  tab 生命周期、原生集成标题栏/Tab 栏、状态页与菜单
+scripts/               构建编排（build.ts：页面自动发现 + go，dev/build 子命令）
 web/                   宿主侧 TS 资产（bun workspaces）
-  chrome/              tab 条前端（React 19 + @demo/ui，产物 embed 进宿主）
-  ui/                  @demo/ui 公共组件库（chrome 与页面组件共用）
+  ui/                  @demo/ui 公共组件库（页面组件共用）
   sdk/                 @host/sdk 页面类型
   page-vendor/         renderer 共享层（vendor:// 预构建 + import map + CSP hash）
   platform-icons/      平台图标共享包（simple-icons + 虎牙/斗鱼/抖音 favicon）
@@ -44,7 +43,8 @@ old/                   Electron 时代全部遗留（归档，不参与构建）
 
 ```sh
 bun install
-bun run dev        # chrome + 页面组件构建后 go run .（dev：独立数据目录 + 复用正式版登录态）
+bun start          # 页面组件构建后复用正式版数据与登录态运行 dev 实例（-release-data -anon=false）
+bun run dev        # 页面组件构建后 go run .（dev：独立数据目录 + 复用正式版登录态）
 bun run build      # 同上，GUI 子系统单文件产物在 tmp/mygo-host/（含内嵌 native 库）
 bun run typecheck  # tsc --noEmit（TS 侧）
 bun run lint       # biome

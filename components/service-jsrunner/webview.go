@@ -51,6 +51,12 @@ func (r *WebView) Init(parent *mygo.Window) {
 		Parent: parent,
 		Width:  1,
 		Height: 1,
+		// WebView2 全局环境参数由首个页面窗口决定：放开自动播放与后台节流，
+		// 保障后续 player-h5 页面无手势起播并保持后台多直播拉流。
+		Page: mygo.PageOptions{
+			Autoplay:             mygo.AutoplayAllow,
+			BackgroundThrottling: mygo.ThrottlingOff,
+		},
 	})
 	page := win.Page()
 	page.OnDOMReady(func() {

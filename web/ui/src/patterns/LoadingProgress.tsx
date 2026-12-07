@@ -71,8 +71,8 @@ export function CardGridSkeleton({
 }): ReactElement {
   const gridCls =
     columns === 2
-      ? "grid gap-3 sm:grid-cols-2"
-      : "grid gap-3 sm:grid-cols-2 lg:grid-cols-3";
+      ? "grid gap-3 md:grid-cols-2"
+      : "grid gap-4 sm:grid-cols-2 lg:grid-cols-3";
 
   const keys = Array.from({ length: count }, (_, i) => `skel-${count}-${i}`);
 

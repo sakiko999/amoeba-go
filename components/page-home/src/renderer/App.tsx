@@ -7,6 +7,7 @@ import {
   PageShell,
   ProgressBar,
   SectionHeader,
+  StudioCard,
 } from "@demo/ui";
 import { ArrowUpRight } from "lucide-react";
 import { FeatureBento, HomeTopRail, SpotlightHero } from "./HeroBento";
@@ -117,9 +118,10 @@ export function App(): ReactElement {
                 <SectionHeader title="其他页面" count={others.length} />
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {others.map((kind) => (
-                    <article
+                    <StudioCard
                       key={kind.id}
-                      className="group relative flex items-center justify-between gap-3 rounded-2xl border bg-card p-4 shadow-xs transition-all hover:border-primary/45"
+                      interactive
+                      className="flex items-center justify-between gap-3 p-4"
                     >
                       <h3 className="truncate text-sm font-semibold">
                         <button
@@ -131,7 +133,7 @@ export function App(): ReactElement {
                         </button>
                       </h3>
                       <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" />
-                    </article>
+                    </StudioCard>
                   ))}
                 </div>
               </section>

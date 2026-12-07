@@ -4,15 +4,17 @@ import type { ReactElement } from "react";
 import {
   Badge,
   Button,
+  EmptyState,
   formatCompactCount,
   MediaCover,
   SectionHeader,
+  StudioCard,
+  UserAvatar,
 } from "@demo/ui";
 import { Play, Radio, Trash2, UserRound, Users } from "lucide-react";
-import { PlatformIcon } from "platform-icons";
+import { PlatformIcon, platformCssColor } from "platform-icons";
 import {
   displayPlatform,
-  resolveAccent,
   supportsProfile,
   type SubscribedEntity,
 } from "./api";
@@ -21,7 +23,6 @@ interface LiveRoomsSectionProps {
   liveEntities: SubscribedEntity[];
   totalSubscribed: number;
   refreshing: boolean;
-  isDark: boolean;
   onPlay: (entity: SubscribedEntity) => void;
   onOpenProfile: (entity: SubscribedEntity) => void;
   onUnsubscribe: (entity: SubscribedEntity) => void;
@@ -33,7 +34,6 @@ export function LiveRoomsSection({
   liveEntities,
   totalSubscribed,
   refreshing,
-  isDark,
   onPlay,
   onOpenProfile,
   onUnsubscribe,
@@ -57,30 +57,41 @@ export function LiveRoomsSection({
       />
 
       {liveEntities.length === 0 ? (
-        <div className="flex flex-col items-start justify-between gap-4 rounded-2xl border border-dashed border-border/80 bg-card/55 px-5 py-6 sm:flex-row sm:items-center">
-          <div className="flex items-start gap-3 text-xs text-muted-foreground">
-            <Radio className="mt-0.5 size-4 shrink-0 text-muted-foreground/70" aria-hidden="true" />
-            <div className="space-y-1">
-              <p className="text-sm font-medium text-foreground">暂时没有正在直播的订阅主播</p>
-              <p>可刷新检测最新开播状态，或前往「订阅实体列表」查看全部关注对象。</p>
+        <EmptyState
+          variant="compact"
+          icon={<Radio className="size-4" aria-hidden="true" />}
+          title="暂时没有正在直播的订阅主播"
+          description="可刷新检测最新开播状态，或前往「订阅实体列表」查看全部关注对象。"
+          action={
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={refreshing}
+                onClick={onRefresh}
+                className="h-8 rounded-xl text-xs"
+              >
+                刷新状态
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={onSwitchToEntities}
+                className="h-8 rounded-xl text-xs"
+              >
+                查看订阅实体列表
+              </Button>
             </div>
-          </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <Button type="button" size="sm" variant="outline" disabled={refreshing} onClick={onRefresh} className="h-8 rounded-xl text-xs">
-              刷新状态
-            </Button>
-            <Button type="button" size="sm" variant="secondary" onClick={onSwitchToEntities} className="h-8 rounded-xl text-xs">
-              查看订阅实体列表
-            </Button>
-          </div>
-        </div>
+          }
+        />
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {liveEntities.map((entity) => (
             <LiveRoomCard
               key={entity.key}
               entity={entity}
-              isDark={isDark}
               onPlay={onPlay}
               onOpenProfile={onOpenProfile}
               onUnsubscribe={onUnsubscribe}
@@ -94,32 +105,28 @@ export function LiveRoomsSection({
 
 function LiveRoomCard({
   entity,
-  isDark,
   onPlay,
   onOpenProfile,
   onUnsubscribe,
 }: {
   entity: SubscribedEntity;
-  isDark: boolean;
   onPlay: (entity: SubscribedEntity) => void;
   onOpenProfile: (entity: SubscribedEntity) => void;
   onUnsubscribe: (entity: SubscribedEntity) => void;
 }): ReactElement {
-  const accent = resolveAccent(entity.platform, isDark);
+  const accent = platformCssColor(entity.platform);
   const label = displayPlatform(entity.platform);
   const canPlay = Boolean(entity.url);
   const cover = entity.liveCover || entity.avatar;
 
   return (
-    <article className="group relative flex flex-col gap-3 overflow-hidden rounded-2xl border border-red-500/30 bg-card/90 p-3.5 shadow-xs transition-all hover:border-red-500/50 hover:shadow-md">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-14 -right-14 size-40 rounded-full opacity-20 blur-2xl transition-opacity duration-300 group-hover:opacity-35"
-        style={{
-          background: `radial-gradient(circle, ${accent}, transparent 70%)`,
-        }}
-      />
-
+    <StudioCard
+      glow
+      glowSize="lg"
+      accentColor={accent}
+      tone="live"
+      className="flex flex-col gap-3 p-3.5 hover:border-red-500/50 hover:shadow-md"
+    >
       <button
         type="button"
         disabled={!canPlay}
@@ -145,7 +152,14 @@ function LiveRoomCard({
 
       <div className="relative flex min-w-0 flex-1 flex-col gap-2">
         <div className="flex items-start gap-2.5">
-          <AvatarThumb entity={entity} accent={accent} />
+          <UserAvatar
+            src={entity.avatar}
+            name={entity.name}
+            fallbackText="?"
+            accentColor={accent}
+            size="md"
+            ringTone="live"
+          />
           <div className="min-w-0 flex-1">
             <h3 className="line-clamp-2 text-sm font-semibold leading-snug">
               {entity.liveTitle || entity.name}
@@ -202,32 +216,6 @@ function LiveRoomCard({
           </Button>
         </div>
       </div>
-    </article>
-  );
-}
-
-function AvatarThumb({
-  entity,
-  accent,
-}: {
-  entity: SubscribedEntity;
-  accent: string;
-}): ReactElement {
-  return (
-    <div
-      className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-full text-xs font-bold text-white ring-2 ring-red-500/55"
-      style={{ backgroundColor: accent }}
-    >
-      {entity.avatar ? (
-        <img
-          src={entity.avatar}
-          alt=""
-          referrerPolicy="no-referrer"
-          className="size-full object-cover"
-        />
-      ) : (
-        (entity.name || "?").slice(0, 1)
-      )}
-    </div>
+    </StudioCard>
   );
 }

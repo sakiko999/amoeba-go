@@ -9,9 +9,10 @@ import {
   formatCompactCount,
   LiveStatusBadge,
   MediaCover,
+  StudioCard,
 } from "@demo/ui";
 import { Check, Plus, Users } from "lucide-react";
-import { PlatformIcon, platformColor } from "platform-icons";
+import { PlatformIcon, platformCssColor } from "platform-icons";
 import {
   matchSubscribed,
   openExternal,
@@ -76,7 +77,7 @@ export function ResultItem({
     }
   };
 
-  const color = platformColor(namespace);
+  const color = platformCssColor(namespace);
   const name = platformName(namespace, label);
   const authorName = item.author?.name ?? "";
   const image =
@@ -85,19 +86,13 @@ export function ResultItem({
       : item.author?.avatar;
 
   return (
-    <article
-      className={
-        "group relative flex w-full flex-col gap-3 overflow-hidden rounded-2xl border border-border/80 bg-card/90 p-3.5 shadow-xs transition-all" +
-        (clickable ? " hover:border-border hover:shadow-md" : "")
-      }
+    <StudioCard
+      interactive={clickable}
+      glow
+      glowSize="md"
+      accentColor={color}
+      className="flex w-full flex-col gap-3 p-3.5"
     >
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-12 -right-12 size-32 rounded-full opacity-15 blur-2xl transition-opacity duration-300 group-hover:opacity-35"
-        style={{
-          background: `radial-gradient(circle, ${color}, transparent 70%)`,
-        }}
-      />
 
       <button
         type="button"
@@ -156,7 +151,7 @@ export function ResultItem({
           type="button"
           size="sm"
           variant={matchedSub ? "secondary" : "outline"}
-          className="h-6 gap-1 rounded-full px-2.5 text-[11px]"
+          className="h-7 gap-1 rounded-xl px-2.5 text-[11px]"
           disabled={subBusy}
           aria-pressed={matchedSub !== undefined}
           onClick={() => void toggleSubscribe()}
@@ -169,7 +164,7 @@ export function ResultItem({
       {actionError !== null && (
         <p className="relative line-clamp-1 text-xs text-destructive">{actionError}</p>
       )}
-    </article>
+    </StudioCard>
   );
 }
 

@@ -14,7 +14,7 @@ type themeStore struct {
 }
 
 var backgrounds = map[string]string{
-	"dark":  "#171717",
+	"dark":  "#0e0e0e",
 	"light": "#fafafa",
 }
 
@@ -28,8 +28,8 @@ var contentBackgrounds = map[string]string{
 
 // foregrounds 用于 native UI 的空态/加载页文字（与 @demo/ui 的 --foreground 对齐）。
 var foregrounds = map[string]string{
-	"dark":  "#c0caf5",
-	"light": "#3b3f5c",
+	"dark":  "#fafafa",
+	"light": "#171717",
 }
 
 func newThemeStore(store platform.SQLStore) *themeStore {

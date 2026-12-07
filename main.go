@@ -1,15 +1,13 @@
-// mygo-host —— Electron 宿主的 mygo 重写原型（阶段 1：外壳 + 组件管理器）。
-// 结构：native UI 窗口（Content）+ 顶部 44px chrome webview（tab 条，React）
-// + 每个 tab 一个 WebView；页面包由 registry 管理，经 page:// 协议服务。
-// service 组件暂不实现（按决策为宿主内置 Go 包，后续阶段落地）。
+// mygo-host —— 纯 Go + WebView2 多 tab 桌面宿主。
+// 结构：native UI 窗口（Content，含原生集成标题栏与 Tab 栏）+ 每个 tab 一个 WebView；
+// 页面包由 registry 管理，经 page:// 协议服务，内置服务为宿主 Go 包。
 //
-// 运行：bun run dev（scripts/build.ts 统一编排 chrome/页面组件构建后 go run .）
+// 运行：bun start（复用正式数据与登录态）或 bun run dev（匿名隔离）
 package main
 
 import (
 	"context"
 	"crypto/sha256"
-	"embed"
 	"encoding/hex"
 	"flag"
 	"io/fs"
@@ -41,9 +39,6 @@ import (
 	"mygo-host/services"
 	"mygo-host/tabs"
 )
-
-//go:embed all:web/chrome/dist
-var chromeDist embed.FS
 
 func main() {
 	if browser.RunCarrierIfRequested() {
@@ -240,26 +235,19 @@ func main() {
 	mygo.BindAs("Credentials", credSvc)
 	mygo.BindAs("Settings", settingsSvc)
 
-	web, err := fs.Sub(chromeDist, "web/chrome/dist")
-	if err != nil {
-		log.Fatal(err)
-	}
-	mygo.SetFrontend(web)
-
 	mygo.App.WhenReady(func() {
 		mgr.MeasureChrome()
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:           "Tabs",
+			Title:           "Amoeba",
 			Width:           1100,
 			Height:          720,
 			MinWidth:        640,
 			MinHeight:       400,
 			TitleBarStyle:   mygo.TitleBarHidden,
 			TitleBarHeight:  int(mgr.ChromeHeight),
+			Vibrancy:        mygo.VibrancyTabbed,
 			BackgroundColor: theme.Background(),
 			Content:         ui.View(mgr.View),
-			// 隐藏创建，chrome 首帧就绪后 Show：避免标题栏从空白到 tab 条的闪烁
-			Hidden: true,
 		})
 		mgr.Attach(win)
 		// jsrunner 的隐藏窗口挂成主窗口子窗口:主窗口关闭会连带销毁它,

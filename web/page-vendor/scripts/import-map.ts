@@ -24,6 +24,7 @@ export const SHARED_SPECIFIERS = [
   "react-dom",
   "react-dom/client",
   "@demo/ui",
+  "@demo/ui/live",
   "platform-icons",
 ] as const;
 
@@ -39,6 +40,7 @@ export function importMapOf(manifest: VendorManifest): Record<string, string> {
     e["jsx-runtime"] === undefined ||
     e["react-dom"] === undefined ||
     e["demo-ui"] === undefined ||
+    e["demo-ui-live"] === undefined ||
     e["platform-icons"] === undefined
   ) {
     throw new Error("vendor manifest 缺少 entry（先重跑 page-vendor build）");
@@ -50,6 +52,7 @@ export function importMapOf(manifest: VendorManifest): Record<string, string> {
     // react-dom 的根与 /client 是同一个 entry（同一实例、两个导出面）
     "react-dom/client": base + e["react-dom"],
     "@demo/ui": base + e["demo-ui"],
+    "@demo/ui/live": base + e["demo-ui-live"],
     "platform-icons": base + e["platform-icons"],
   };
 }

@@ -2,8 +2,7 @@
   "version": "2.0.0",
   "tasks": [
     {
-      // 只构建前端（chrome + 页面组件）：dlv 调试的 preLaunchTask，
-      // Go 侧由调试器自己编译启动，脚本不掺和 go
+      // 只构建前端（vendor + 页面组件）
       "label": "build: 前端",
       "type": "shell",
       "command": "bun run scripts/build.ts fe",
@@ -11,13 +10,20 @@
       "presentation": { "reveal": "always", "panel": "dedicated" }
     },
     {
-      // 宿主 dev（前端构建 + go run .）；关窗即退出
+      // 宿主 dev（前端构建 + 复用正式版数据与登录态）；关窗即退出
       "label": "dev: 宿主",
+      "type": "shell",
+      "command": "bun start",
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      // 宿主 dev（匿名隔离模式：amoeba-go-dev + -anon=true）
+      "label": "dev: 宿主 (匿名隔离)",
       "type": "shell",
       "command": "bun run dev",
       "options": { "cwd": "${workspaceFolder}" },
-      "isBackground": true,
-      "presentation": { "reveal": "always", "panel": "dedicated" }
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
     },
     {
       "label": "build: 宿主",

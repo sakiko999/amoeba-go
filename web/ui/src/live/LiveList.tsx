@@ -1,8 +1,9 @@
 /** 直播列表：同一 tab 换渠道时重置；滚动接近底部自动翻页，出错后改为手动重试。 */
 
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
-import { Loader2, Tv } from "lucide-react";
+import { Tv } from "lucide-react";
 import { Button } from "../components/ui/button";
+import { Spinner } from "../components/ui/spinner";
 import {
   CardGridSkeleton,
   EmptyState,
@@ -114,13 +115,13 @@ export function LiveList({
           <Button
             variant="outline"
             size="sm"
-            className="min-w-28"
+            className="min-w-28 rounded-xl"
             disabled={loading !== null}
             onClick={() => void load(cursor)}
           >
             {loading === "more" ? (
               <>
-                <Loader2 className="size-3.5 animate-spin" />
+                <Spinner className="size-3.5" />
                 加载中…
               </>
             ) : (

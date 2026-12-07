@@ -1,10 +1,10 @@
 /**
- * 集中构建编排：page-vendor → chrome + 页面组件（有界并发 + 增量缓存）→ go。
+ * 集中构建编排：page-vendor → 页面组件（有界并发 + 增量缓存）→ go。
  *
  * 页面发现规则与 main.go 的 discoverPages 同源：components 下每个子目录的
  * component.json 里 kind=page 者纳入构建。新增页面组件 = 建目录 + manifest，零登记。
  *
- * 用法：bun run scripts/build.ts [dev|build|fe|chrome|pages|vendor] [options] [page...]
+ * 用法：bun run scripts/build.ts [dev|build|fe|pages|vendor] [options] [page...]
  *   --force / -f          忽略增量缓存强制全量构建（环境变量 BUILD_FORCE=1）
  *   --concurrency=N       并发 worker 数（环境变量 BUILD_CONCURRENCY=N）
  *   --release-data        dev 模式下传递 -release-data 复用正式版全局数据目录
@@ -20,7 +20,7 @@ import { join, resolve } from "node:path";
 
 import { type BuildCache, fingerprint, isUpToDate, loadCache, saveCache } from "./build-cache.ts";
 
-type Mode = "dev" | "build" | "fe" | "chrome" | "pages" | "vendor";
+type Mode = "dev" | "build" | "fe" | "pages" | "vendor";
 
 interface BuildTask {
   key: string;
@@ -32,7 +32,7 @@ interface BuildTask {
   postBuild?: () => Promise<void>;
 }
 
-const VALID_MODES = new Set<Mode>(["dev", "build", "fe", "chrome", "pages", "vendor"]);
+const VALID_MODES = new Set<Mode>(["dev", "build", "fe", "pages", "vendor"]);
 const RELEASE_LDFLAGS = "-s -w -H=windowsgui -X github.com/egoist/mygo.production=1";
 const RELEASE_TAGS = "release,mygo_nodownload,mygo_noinspector";
 
@@ -86,7 +86,7 @@ function parseCli(argv: string[]) {
 
   const modeRaw = positional[0] ?? "build";
   if (!VALID_MODES.has(modeRaw as Mode)) {
-    throw new Error(`未知子命令: ${modeRaw}（dev|build|fe|chrome|pages|vendor）`);
+    throw new Error(`未知子命令: ${modeRaw}（dev|build|fe|pages|vendor）`);
   }
   const mode = modeRaw as Mode;
   const pageFilters = positional.slice(1);
@@ -243,35 +243,19 @@ async function prepareStage2Tasks(
       ? createHash("sha256").update(readFileSync(vendorManifest)).digest("hex")
       : "";
 
-  const needChrome = mode === "chrome" || mode === "fe" || mode === "dev" || mode === "build";
   const needPages = mode === "pages" || mode === "fe" || mode === "dev" || mode === "build";
 
-  const [sharedUiHash, sharedPageHash] = await Promise.all([
-    needChrome
-      ? fingerprint(root, [join(root, "web", "ui"), join(root, "package.json"), join(root, "bun.lock")])
-      : "",
-    needPages
-      ? fingerprint(root, [
-          join(root, "web", "ui"),
-          join(root, "web", "platform-icons"),
-          join(root, "web", "page-vendor", "scripts", "import-map.ts"),
-          join(root, "package.json"),
-          join(root, "bun.lock"),
-        ])
-      : "",
-  ]);
+  const sharedPageHash = needPages
+    ? await fingerprint(root, [
+        join(root, "web", "ui"),
+        join(root, "web", "platform-icons"),
+        join(root, "web", "page-vendor", "scripts", "import-map.ts"),
+        join(root, "package.json"),
+        join(root, "bun.lock"),
+      ])
+    : "";
 
   const tasks: BuildTask[] = [];
-  if (needChrome) {
-    const chromeDir = join(root, "web", "chrome");
-    tasks.push({
-      key: "chrome",
-      label: "web/chrome",
-      cwd: chromeDir,
-      fp: await fingerprint(root, [chromeDir], [sharedUiHash]),
-      outputs: [join(chromeDir, "dist", "index.html")],
-    });
-  }
 
   if (needPages) {
     const pageEnv = { ...process.env, PAGE_VENDOR_EXTERNAL: vendorExternal };

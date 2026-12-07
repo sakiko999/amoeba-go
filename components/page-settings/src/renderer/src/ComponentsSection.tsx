@@ -1,9 +1,19 @@
 /** 子组件设置分区：平台抓取方案（严格执行无回退）与浏览器载具生命周期配置。 */
 
 import type { ReactElement } from "react";
-import { Badge, Button, Label, RadioGroup, RadioGroupItem, SectionHeader } from "@demo/ui";
+import {
+  Badge,
+  BrandIconBox,
+  Button,
+  PresetRadioCard,
+  RadioGroup,
+  RadioTile,
+  SectionHeader,
+  StudioCard,
+  type PresetOption,
+} from "@demo/ui";
 import { Globe, Power } from "lucide-react";
-import { PlatformIcon, platformColor } from "platform-icons";
+import { PlatformIcon, platformCssColor } from "platform-icons";
 import type { BrowserRuntimeStatus, BrowserSettings, FetchMode, PlatformOption } from "./host";
 
 interface ComponentsSectionProps {
@@ -16,34 +26,28 @@ interface ComponentsSectionProps {
   onStopBrowsers: () => void;
 }
 
-interface PresetOption {
-  value: number;
-  label: string;
-  isDefault?: boolean;
-}
-
-const INSTANCE_OPTIONS: PresetOption[] = [
+const INSTANCE_OPTIONS: PresetOption<number>[] = [
   { value: 1, label: "1 个" },
   { value: 2, label: "2 个" },
   { value: 3, label: "3 个" },
   { value: 4, label: "4 个", isDefault: true },
 ];
 
-const WARM_TTL_OPTIONS: PresetOption[] = [
+const WARM_TTL_OPTIONS: PresetOption<number>[] = [
   { value: 0, label: "立即停止" },
   { value: 60, label: "1 分钟" },
   { value: 180, label: "3 分钟", isDefault: true },
   { value: 300, label: "5 分钟" },
 ];
 
-const SESSION_TTL_OPTIONS: PresetOption[] = [
+const SESSION_TTL_OPTIONS: PresetOption<number>[] = [
   { value: 30, label: "30 秒" },
   { value: 90, label: "90 秒", isDefault: true },
   { value: 180, label: "3 分钟" },
   { value: 300, label: "5 分钟" },
 ];
 
-const MAX_SESSION_OPTIONS: PresetOption[] = [
+const MAX_SESSION_OPTIONS: PresetOption<number>[] = [
   { value: 1, label: "1 个" },
   { value: 2, label: "2 个", isDefault: true },
   { value: 3, label: "3 个" },
@@ -143,33 +147,6 @@ export function ComponentsSection({
   );
 }
 
-function RadioTile({
-  id,
-  value,
-  label,
-  isDefault,
-}: {
-  id: string;
-  value: string;
-  label: string;
-  isDefault?: boolean;
-}): ReactElement {
-  return (
-    <Label
-      htmlFor={id}
-      className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-border/70 bg-background/60 px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:border-border hover:bg-background/90 has-[[data-state=checked]]:border-primary/50 has-[[data-state=checked]]:bg-primary/10 has-[[data-state=checked]]:text-foreground has-[[data-disabled]]:cursor-not-allowed has-[[data-disabled]]:opacity-65"
-    >
-      <span className="flex min-w-0 items-center gap-2">
-        <RadioGroupItem id={id} value={value} />
-        <span className="truncate tabular-nums">{label}</span>
-      </span>
-      {isDefault === true && (
-        <span className="shrink-0 text-[11px] font-normal text-muted-foreground/80">默认</span>
-      )}
-    </Label>
-  );
-}
-
 function PlatformModeCard({
   option,
   busy,
@@ -179,31 +156,22 @@ function PlatformModeCard({
   busy: boolean;
   onChange: (mode: FetchMode) => void;
 }): ReactElement {
-  const color = platformColor(option.id);
+  const color = platformCssColor(option.id);
   const switchable = option.supportedModes.length > 1;
   const descId = `pf-desc-${option.id}`;
 
   return (
-    <article className="group relative flex h-full flex-col gap-3.5 overflow-hidden rounded-2xl border border-border/80 bg-card/90 p-5 shadow-xs transition-all hover:border-border hover:shadow-md">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-14 -right-14 size-40 rounded-full opacity-20 blur-2xl transition-opacity duration-300 group-hover:opacity-35"
-        style={{
-          background: `radial-gradient(circle, ${color}, transparent 70%)`,
-        }}
-      />
-
+    <StudioCard
+      glow
+      glowSize="lg"
+      accentColor={color}
+      className="flex h-full flex-col gap-3.5 p-5 hover:border-border hover:shadow-md"
+    >
       <div className="relative flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span
-            className="flex size-9 shrink-0 items-center justify-center rounded-xl border"
-            style={{
-              backgroundColor: `color-mix(in oklab, ${color} 14%, transparent)`,
-              borderColor: `color-mix(in oklab, ${color} 30%, transparent)`,
-            }}
-          >
+          <BrandIconBox size="md" accentColor={color}>
             <PlatformIcon namespace={option.id} />
-          </span>
+          </BrandIconBox>
           <div className="min-w-0">
             <h3 className="truncate text-sm font-semibold">{option.label}</h3>
             <p className="truncate text-[11px] text-muted-foreground">{option.scope}</p>
@@ -239,58 +207,6 @@ function PlatformModeCard({
           ))}
         </RadioGroup>
       </fieldset>
-    </article>
-  );
-}
-
-function PresetRadioCard({
-  idPrefix,
-  legend,
-  description,
-  value,
-  options,
-  disabled,
-  onChange,
-}: {
-  idPrefix: string;
-  legend: string;
-  description: string;
-  value: number;
-  options: PresetOption[];
-  disabled: boolean;
-  onChange: (value: number) => void;
-}): ReactElement {
-  const descId = `${idPrefix}-desc`;
-  const effectiveValue = options.some((o) => o.value === value) ? String(value) : "";
-
-  return (
-    <div className="flex flex-col rounded-2xl border border-border/80 bg-card/90 p-5 shadow-xs">
-      <fieldset className="m-0 min-w-0 flex-1 border-0 p-0">
-        <legend className="text-sm font-semibold text-foreground">{legend}</legend>
-        <p id={descId} className="mt-1 text-xs leading-relaxed text-muted-foreground">
-          {description}
-        </p>
-        <RadioGroup
-          value={effectiveValue}
-          disabled={disabled}
-          aria-describedby={descId}
-          onValueChange={(v) => {
-            const n = Number(v);
-            if (Number.isFinite(n)) onChange(n);
-          }}
-          className="mt-3.5 grid-cols-2 gap-2.5"
-        >
-          {options.map((opt) => (
-            <RadioTile
-              key={opt.value}
-              id={`${idPrefix}-${opt.value}`}
-              value={String(opt.value)}
-              label={opt.label}
-              isDefault={opt.isDefault}
-            />
-          ))}
-        </RadioGroup>
-      </fieldset>
-    </div>
+    </StudioCard>
   );
 }

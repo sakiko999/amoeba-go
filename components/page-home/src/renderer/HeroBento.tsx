@@ -3,12 +3,16 @@
 import { useEffect, useRef, type ReactElement } from "react";
 import {
   Badge,
+  BrandIconBox,
   Button,
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
   InputGroupInput,
   Kbd,
+  StatusBadge,
+  StatusPill,
+  StudioCard,
 } from "@demo/ui";
 import {
   ArrowRight,
@@ -58,15 +62,14 @@ export function HomeTopRail({
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-2.5">
-        <span className="inline-flex items-center gap-2 rounded-full border border-border/70 bg-card/80 px-3 py-1 text-xs font-medium text-foreground shadow-2xs backdrop-blur-xs">
-          <span className="size-2 animate-pulse rounded-full bg-emerald-500" />
+        <StatusPill tone="online">
           <span>{greetingOf()}</span>
           {platformCount > 0 && (
             <span className="text-muted-foreground tabular-nums">
               · 已接入 {platformCount} 个直播平台
             </span>
           )}
-        </span>
+        </StatusPill>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -269,9 +272,10 @@ export function FeatureBento({
       {others.length > 0 && (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {others.map((kind) => (
-            <article
+            <StudioCard
               key={kind.id}
-              className="group relative flex items-center justify-between gap-3 rounded-2xl border bg-card/85 p-4 shadow-xs transition-all hover:border-primary/45 hover:shadow-sm"
+              interactive
+              className="flex items-center justify-between gap-3 p-4"
             >
               <div className="min-w-0">
                 <h3 className="truncate text-sm font-semibold">
@@ -285,7 +289,7 @@ export function FeatureBento({
                 </h3>
               </div>
               <ArrowUpRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground" />
-            </article>
+            </StudioCard>
           ))}
         </div>
       )}
@@ -303,19 +307,13 @@ function SearchBentoCard({
   onOpen: () => void;
 }): ReactElement {
   return (
-    <article
-      className={
-        "group relative flex flex-col justify-between gap-4 overflow-clip rounded-2xl border bg-card p-5 shadow-xs transition-all hover:border-primary/50 hover:shadow-md focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/40 " +
-        className
-      }
+    <StudioCard
+      interactive
+      glow
+      glowSize="lg"
+      accentColor={kind.color}
+      className={`flex flex-col justify-between gap-4 p-5 ${className}`}
     >
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-20 -right-20 size-64 rounded-full opacity-25 blur-2xl transition-opacity duration-300 group-hover:opacity-45"
-        style={{
-          background: `radial-gradient(circle, ${kind.color}, transparent 70%)`,
-        }}
-      />
 
       <div className="relative space-y-2.5">
         <div className="flex items-center justify-between gap-2">
@@ -354,7 +352,7 @@ function SearchBentoCard({
           </span>
         ))}
       </div>
-    </article>
+    </StudioCard>
   );
 }
 
@@ -373,22 +371,14 @@ function SubscriptionsBentoCard({
   const liveList = (subscriptions ?? []).filter((s) => s.liveStatus === "live");
 
   return (
-    <article
-      className={
-        "group relative flex flex-col justify-between gap-3 overflow-clip rounded-2xl border bg-card p-5 shadow-xs transition-all hover:border-primary/45 hover:shadow-sm focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/40 " +
-        className
-      }
+    <StudioCard
+      interactive
+      className={`flex flex-col justify-between gap-3 p-5 ${className}`}
     >
       <div className="flex items-start justify-between gap-3">
-        <span
-          className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-border/70"
-          style={{
-            backgroundColor: `color-mix(in oklab, ${kind.color} 14%, transparent)`,
-            color: kind.color,
-          }}
-        >
+        <BrandIconBox size="md" accentColor={kind.color}>
           <BellRing className="size-4" />
-        </span>
+        </BrandIconBox>
         <ArrowUpRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground" />
       </div>
 
@@ -409,10 +399,7 @@ function SubscriptionsBentoCard({
             </Badge>
           )}
           {liveList.length > 0 && (
-            <Badge className="gap-1 border-red-500/20 bg-red-500/15 text-[11px] text-red-600 hover:bg-red-500/15 dark:text-red-400">
-              <span className="size-1.5 animate-pulse rounded-full bg-current" />
-              {liveList.length} 直播中
-            </Badge>
+            <StatusBadge tone="live" label={`${liveList.length} 直播中`} />
           )}
         </div>
         <p className="text-xs leading-relaxed text-muted-foreground">
@@ -433,7 +420,7 @@ function SubscriptionsBentoCard({
           ))}
         </div>
       )}
-    </article>
+    </StudioCard>
   );
 }
 
@@ -450,22 +437,14 @@ function CredentialsBentoCard({
 }): ReactElement {
   const loggedInCount = (credentials ?? []).filter((c) => c.loggedIn).length;
   return (
-    <article
-      className={
-        "group relative flex flex-col justify-between gap-3 overflow-clip rounded-2xl border bg-card p-5 shadow-xs transition-all hover:border-primary/45 hover:shadow-sm focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/40 " +
-        className
-      }
+    <StudioCard
+      interactive
+      className={`flex flex-col justify-between gap-3 p-5 ${className}`}
     >
       <div className="flex items-start justify-between gap-3">
-        <span
-          className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-border/70"
-          style={{
-            backgroundColor: `color-mix(in oklab, ${kind.color} 14%, transparent)`,
-            color: kind.color,
-          }}
-        >
+        <BrandIconBox size="md" accentColor={kind.color}>
           <KeyRound className="size-4" />
-        </span>
+        </BrandIconBox>
         <ArrowUpRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground" />
       </div>
 
@@ -510,7 +489,7 @@ function CredentialsBentoCard({
           ))}
         </div>
       )}
-    </article>
+    </StudioCard>
   );
 }
 
@@ -524,22 +503,14 @@ function ProfileBentoCard({
   onOpen: () => void;
 }): ReactElement {
   return (
-    <article
-      className={
-        "group relative flex flex-col justify-between gap-3 overflow-clip rounded-2xl border bg-card p-5 shadow-xs transition-all hover:border-primary/45 hover:shadow-sm focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/40 " +
-        className
-      }
+    <StudioCard
+      interactive
+      className={`flex flex-col justify-between gap-3 p-5 ${className}`}
     >
       <div className="flex items-start justify-between gap-3">
-        <span
-          className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-border/70"
-          style={{
-            backgroundColor: `color-mix(in oklab, ${kind.color} 14%, transparent)`,
-            color: kind.color,
-          }}
-        >
+        <BrandIconBox size="md" accentColor={kind.color}>
           <UserRound className="size-4" />
-        </span>
+        </BrandIconBox>
         <ArrowUpRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground" />
       </div>
 
@@ -557,6 +528,6 @@ function ProfileBentoCard({
           查看主播资料卡、实时开播房间与过往视频 / 回看列表
         </p>
       </div>
-    </article>
+    </StudioCard>
   );
 }

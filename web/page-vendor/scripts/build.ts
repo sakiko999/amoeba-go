@@ -72,7 +72,24 @@ const ENTRIES: Array<{ name: string; input: string; external: string[] }> = [
   {
     name: "demo-ui",
     input: join(root, "entries", "demo-ui.ts"),
-    external: ["react", "react/jsx-runtime", "react-dom", "react-dom/client"],
+    external: [
+      "react",
+      "react/jsx-runtime",
+      "react-dom",
+      "react-dom/client",
+      "platform-icons",
+    ],
+  },
+  {
+    name: "demo-ui-live",
+    input: join(root, "entries", "demo-ui-live.ts"),
+    external: [
+      "react",
+      "react/jsx-runtime",
+      "react-dom",
+      "react-dom/client",
+      "platform-icons",
+    ],
   },
   {
     name: "platform-icons",

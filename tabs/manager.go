@@ -1,13 +1,15 @@
-// Package tabs 管理 tab 生命周期（每个 tab = 一个 mygo.WebView）。
+// Package tabs 管理 tab 生命周期与原生外壳 UI（每个 tab = 一个 mygo.WebView）。
 //   - 视图树只构建 active tab 的 webview；其余 tab 的 webview 不构建即隐藏，
 //     页面保留（mygo 语义），切回瞬时可见
-//   - 状态唯一权威源在这里；每次变更 Invalidate 原生视图并广播 tabs.changed（chrome 消费）
+//   - 状态唯一权威源在这里；每次变更同步 UI signal 并广播 tabs.changed
 //   - 会话按组件隔离：persist:page-<id> ⇔ NewSession("page-"+id)
 package tabs
 
 import (
 	"fmt"
 	"math"
+	"sync"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -19,12 +21,13 @@ import (
 	"mygo-host/registry"
 )
 
-// chromeBaseHeight 是 100% 文本缩放下 tab 条（chrome webview）的设计高度；
-// 实际容器高度 = 基准 × 系统文本缩放：WebView2 会把页面内容按 TextScale
-// 放大，native 容器必须同步放大，否则 tab 条内容溢出被裁（MeasureChrome）。
-const chromeBaseHeight float32 = 44
+// chromeBaseHeight 是原生标题栏 / Tab 栏的设计高度（DIP，对齐 Windows 11 标题栏比例）。
+const chromeBaseHeight float32 = 40
 
-// Summary 是广播给 chrome 的 tab 投影。
+// readyFallbackTimeout 是 OnDidFinishLoad 后等待前端首帧上报的最大兜底时长。
+const readyFallbackTimeout = 300 * time.Millisecond
+
+// Summary 是广播给页面（如 player-h5 后台可见性判断）的 tab 投影。
 type Summary struct {
 	InstanceID string `json:"instanceId"`
 	Kind       string `json:"kind"`
@@ -33,7 +36,7 @@ type Summary struct {
 	Loading    bool   `json:"loading"`
 }
 
-// Kind 是“新建 tab”菜单的数据。
+// Kind 是页面类型列表条目（Tabs.Kinds 与空态浏览菜单使用）。
 type Kind struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
@@ -43,15 +46,6 @@ type Kind struct {
 // ThemeInfo 是 host.state 事件与 Tabs.State 的负载。
 type ThemeInfo struct {
 	Theme string `json:"theme"`
-}
-
-// ChromeInfo 是 chrome 页面初始化所需的标题栏度量（native UI 的 ui.TitleBar）。
-// webview 页面拿不到 --mygo-titlebar-* CSS 变量，由 chrome 主动来取。
-type ChromeInfo struct {
-	InsetLeft  float32 `json:"insetLeft"`
-	InsetRight float32 `json:"insetRight"`
-	Height     float32 `json:"height"`
-	Bottom     float32 `json:"bottom"`
 }
 
 // TabsChanged 在 tab 集合/顺序/激活态/加载态变化时广播到本窗口全部 webview 页面。
@@ -76,12 +70,27 @@ type entry struct {
 	instanceID string
 	kind       string
 	title      string
+	color      string
 	view       *mygo.WebView
 	h5Target   *player.H5Target       // 非 nil = player-h5 页面 tab 的播放目标
 	profile    *profile.ProfileTarget // 非 nil = 个人主页 tab 的主页目标
 	live       *live.Target           // 非 nil = 分区直播列表 tab 的目标
 	loading    bool
 	err        string
+	readyMu    sync.Mutex
+	readyTimer *time.Timer
+	titleSig   *ui.Signal[string]
+	loadingSig *ui.Signal[bool]
+	errSig     *ui.Signal[string]
+}
+
+func (e *entry) stopReadyTimer() {
+	e.readyMu.Lock()
+	if e.readyTimer != nil {
+		e.readyTimer.Stop()
+		e.readyTimer = nil
+	}
+	e.readyMu.Unlock()
 }
 
 // ThemeSource 是 Manager 对主题存储的最小依赖（main 包实现落盘）。
@@ -95,13 +104,13 @@ type ThemeSource interface {
 }
 
 type Manager struct {
-	comps  *registry.Manager
-	theme  ThemeSource
-	win    *mygo.Window
-	chrome *mygo.WebView
-	bar    ui.TitleBar
-	// ChromeHeight 是 chrome 容器高度（DIP），与窗口 TitleBarHeight 一致；
-	// 由 MeasureChrome 在创建窗口前按系统文本缩放计算。
+	comps     *registry.Manager
+	theme     ThemeSource
+	win       *mygo.Window
+	tabsSig   *ui.Signal[[]*entry]
+	activeSig *ui.Signal[*entry]
+	themeSig  *ui.Signal[string]
+	// ChromeHeight 是原生标题栏 / Tab 栏容器高度（DIP），与窗口 TitleBarHeight 一致。
 	ChromeHeight float32
 	entries      map[string]*entry
 	order        []string
@@ -114,53 +123,59 @@ type Manager struct {
 }
 
 func NewManager(comps *registry.Manager, theme ThemeSource) *Manager {
+	initialTheme := "dark"
+	if theme != nil && theme.Theme() == "light" {
+		initialTheme = "light"
+	}
 	return &Manager{
 		comps:        comps,
 		theme:        theme,
+		tabsSig:      ui.NewSignalFunc([]*entry(nil), nil),
+		activeSig:    ui.NewSignal[*entry](nil),
+		themeSig:     ui.NewSignal(initialTheme),
 		ChromeHeight: chromeBaseHeight,
 		entries:      make(map[string]*entry),
 		Logf:         func(string, ...any) {},
 	}
 }
 
-// MeasureChrome 按系统文本缩放计算 chrome 容器高度；App 就绪后、创建窗口前调用。
-// 运行中改系统文本缩放不跟随（重启生效），与窗口 TitleBarHeight 的静态语义一致。
+func (m *Manager) postUI(fn func()) {
+	if m.win == nil {
+		fn()
+		return
+	}
+	m.win.Update(fn)
+}
+
+func (m *Manager) orderedEntries() []*entry {
+	out := make([]*entry, 0, len(m.order))
+	for _, id := range m.order {
+		if e := m.entries[id]; e != nil {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func (m *Manager) syncTabsUI() {
+	list := m.orderedEntries()
+	m.postUI(func() { m.tabsSig.Set(list) })
+}
+
+// MeasureChrome 按系统文本缩放计算标题栏初始高度（DIP），在创建窗口前调用，
+// 使系统窗口控制按钮（TitleBarHeight）与缩放后的原生 Tab 栏高度一致。
 func (m *Manager) MeasureChrome() {
 	if ts := mygo.Theme.Preferences().TextScale; ts > 1 {
 		m.ChromeHeight = float32(math.Round(float64(chromeBaseHeight) * ts))
 	}
 }
 
-// Attach 绑定宿主窗口并装好视图；随后调用 Start 创建 chrome。
+// Attach 绑定宿主窗口。
 func (m *Manager) Attach(win *mygo.Window) { m.win = win }
 
-// Start 创建 chrome webview（mygo 前端），应用窗口主题并触发首帧。
+// Start 应用窗口主题并打开默认首页 tab。
 func (m *Manager) Start() error {
-	chrome, err := m.win.NewWebView(mygo.WebViewOptions{
-		URL:             "/",
-		BackgroundColor: m.theme.Background(),
-		// WebView2 的自动播放与后台节流参数由首个页面决定；chrome 最先创建，
-		// 在这里放开，后续 player-h5 tab 才能无手势起播并保持后台播放。
-		Page: mygo.PageOptions{
-			Autoplay:             mygo.AutoplayAllow,
-			BackgroundThrottling: mygo.ThrottlingOff,
-			DevTools:             mygo.DevToolsEnabled,
-		},
-	})
-	if err != nil {
-		return err
-	}
-	m.chrome = chrome
-	chrome.Page().OnDidFinishLoad(func() {
-		m.logf("chrome 已加载")
-		m.win.Show() // 隐藏创建的窗口在 chrome 首帧就绪后再显示
-	})
-	chrome.Page().OnDidFailLoad(func(err *mygo.LoadError) {
-		m.logf("chrome 加载失败: %s (%d)", err.Description, err.Code)
-		m.win.Show() // 失败也必须显示窗口（错误态可诊断），否则窗口永远不出现
-	})
 	m.applyTheme()
-	m.win.Invalidate()
 	m.emitChanged()
 	if len(m.order) == 0 && m.comps.Get("home") != nil {
 		if err := m.Create("home"); err != nil {
@@ -215,48 +230,95 @@ func (m *Manager) create(kind, title string, h5 *player.H5Target) (*entry, error
 	if err != nil {
 		return nil, err
 	}
-	e := &entry{instanceID: instanceID, kind: kind, title: title, view: view, h5Target: h5, loading: true}
+	color := comp.Manifest.Color
+	if color == "" {
+		color = "#7aa2f7"
+	}
+	e := &entry{
+		instanceID: instanceID,
+		kind:       kind,
+		title:      title,
+		color:      color,
+		view:       view,
+		h5Target:   h5,
+		loading:    true,
+		titleSig:   ui.NewSignal(title),
+		loadingSig: ui.NewSignal(true),
+		errSig:     ui.NewSignal(""),
+	}
 	view.Page().OnDidFinishLoad(func() {
-		e.loading = false
 		m.logf("tab %s（%s）已加载", instanceID, kind)
-		m.win.Invalidate()
-		m.emitChanged()
+		if kind == "player-h5" {
+			m.finishLoading(instanceID)
+			return
+		}
+		e.readyMu.Lock()
+		if e.readyTimer != nil {
+			e.readyTimer.Stop()
+		}
+		if e.loading {
+			e.readyTimer = time.AfterFunc(readyFallbackTimeout, func() {
+				m.MarkReady(instanceID)
+			})
+		}
+		e.readyMu.Unlock()
 	})
 	view.Page().OnDidFailLoad(func(loadErr *mygo.LoadError) {
-		m.logf("tab %s 加载失败: %s (%d)", instanceID, loadErr.Description, loadErr.Code)
+		e.stopReadyTimer()
+		desc := loadErr.Description
+		m.logf("tab %s 加载失败: %s (%d)", instanceID, desc, loadErr.Code)
 		e.loading = false
-		e.err = loadErr.Description
-		m.win.Invalidate()
+		e.err = desc
+		m.postUI(func() {
+			if e.loadingSig != nil {
+				e.loadingSig.Set(false)
+			}
+			if e.errSig != nil {
+				e.errSig.Set(desc)
+			}
+		})
 		m.emitChanged()
 	})
 	m.entries[instanceID] = e
 	m.order = append(m.order, instanceID)
+	m.syncTabsUI()
 	m.Activate(instanceID)
 	return e, nil
 }
 
-// openDevTools 打开页面或 chrome 的开发者工具：instanceID 为空表示 chrome，
-// 否则必须是已存在的页面 tab。
-func (m *Manager) openDevTools(instanceID string) {
-	var page *mygo.Page
-	if instanceID == "" {
-		if m.chrome != nil {
-			page = m.chrome.Page()
-		}
-	} else if e, ok := m.entries[instanceID]; ok {
-		page = e.view.Page()
+// MarkReady 由前端首帧就绪或兜底定时器触发，切回主线程幂等撤除加载遮罩。
+func (m *Manager) MarkReady(instanceID string) {
+	m.postUI(func() { m.finishLoading(instanceID) })
+}
+
+func (m *Manager) finishLoading(instanceID string) {
+	e, ok := m.entries[instanceID]
+	if !ok {
+		return
 	}
-	if page != nil {
-		page.OpenDevTools()
+	e.stopReadyTimer()
+	if !e.loading {
+		return
+	}
+	e.loading = false
+	if e.loadingSig != nil {
+		e.loadingSig.Set(false)
+	}
+	m.emitChanged()
+}
+
+// openDevTools 打开指定页面 tab 的开发者工具。
+func (m *Manager) openDevTools(instanceID string) {
+	if e, ok := m.entries[instanceID]; ok && e.view != nil {
+		e.view.Page().OpenDevTools()
 	}
 }
 
-// debugTarget 返回调试菜单“当前页面”对应的 tab；无可用 tab 时为空。
-func (m *Manager) debugTarget() string {
-	if _, ok := m.entries[m.active]; ok {
-		return m.active
+// OpenActiveDevTools 打开当前激活页面 tab 的开发者工具。
+func (m *Manager) OpenActiveDevTools() {
+	if m.active != "" {
+		m.openDevTools(m.active)
 	}
-	return ""
 }
 
 // autoplayPolicy 为播放页及包含视频/配乐的社交浏览页放开自动播放，其余页面保持宿主默认策略。
@@ -289,6 +351,9 @@ func (m *Manager) OpenPlayerH5(title string, target player.H5Target) error {
 		e.h5Target = &target
 		if title != "" {
 			e.title = title
+			if e.titleSig != nil {
+				m.postUI(func() { e.titleSig.Set(title) })
+			}
 		}
 		m.Activate(id)
 		PlayerH5Play.Emit(m.win, target)
@@ -338,6 +403,9 @@ func (m *Manager) OpenProfile(title string, target profile.ProfileTarget) error 
 		e.profile = &target
 		if title != "" {
 			e.title = title
+			if e.titleSig != nil {
+				m.postUI(func() { e.titleSig.Set(title) })
+			}
 		}
 		m.Activate(id)
 		ProfileOpen.Emit(m.win, target)
@@ -394,6 +462,9 @@ func (m *Manager) OpenLive(title, kind string, target live.Target) error {
 		e.live = &target
 		if title != "" {
 			e.title = title
+			if e.titleSig != nil {
+				m.postUI(func() { e.titleSig.Set(title) })
+			}
 		}
 		m.Activate(id)
 		LiveOpen.Emit(m.win, target)
@@ -418,13 +489,12 @@ func (m *Manager) LiveTarget(instanceID string) (live.Target, bool) {
 }
 
 func (m *Manager) Activate(instanceID string) {
-	if _, ok := m.entries[instanceID]; !ok || m.active == instanceID {
+	active, ok := m.entries[instanceID]
+	if !ok || m.active == instanceID {
 		return
 	}
 	m.active = instanceID
-	if m.win != nil {
-		m.win.Invalidate()
-	}
+	m.postUI(func() { m.activeSig.Set(active) })
 	m.emitChanged()
 }
 
@@ -435,6 +505,7 @@ func (m *Manager) Close(instanceID string) {
 	}
 	delete(m.entries, instanceID)
 	m.order = removeString(m.order, instanceID)
+	e.stopReadyTimer()
 	if e.kind == "profile" {
 		m.notifyProfileClose(instanceID)
 	}
@@ -447,10 +518,46 @@ func (m *Manager) Close(instanceID string) {
 			m.active = m.order[rest-1]
 		}
 	}
-	if m.win != nil {
-		m.win.Invalidate()
-	}
+	active := m.activeEntry()
+	m.syncTabsUI()
+	m.postUI(func() { m.activeSig.Set(active) })
 	m.emitChanged()
+}
+
+// CloseActive 关闭当前激活的 tab。
+func (m *Manager) CloseActive() {
+	if m.active != "" {
+		m.Close(m.active)
+	}
+}
+
+// ActivateNext 按当前 tab 顺序向前/后循环切换（delta = +1 / -1）。
+func (m *Manager) ActivateNext(delta int) {
+	n := len(m.order)
+	if n < 2 {
+		return
+	}
+	idx := indexOf(m.order, m.active)
+	if idx < 0 {
+		idx = 0
+	} else {
+		idx = ((idx+delta)%n + n) % n
+	}
+	m.Activate(m.order[idx])
+}
+
+// ActivateIndex 按索引切换 tab（idx == 8 对应 Ctrl+9 跳转到最后一个）。
+func (m *Manager) ActivateIndex(idx int) {
+	n := len(m.order)
+	if n == 0 || idx < 0 {
+		return
+	}
+	if idx == 8 {
+		idx = n - 1
+	}
+	if idx < n {
+		m.Activate(m.order[idx])
+	}
 }
 
 func (m *Manager) notifyProfileClose(instanceID string) {
@@ -492,6 +599,7 @@ func (m *Manager) Move(instanceID, overInstanceID string) {
 	}
 	m.order = removeString(m.order, instanceID)
 	m.order = insertString(m.order, to, instanceID)
+	m.syncTabsUI()
 	m.emitChanged()
 }
 
@@ -517,15 +625,6 @@ func (m *Manager) Theme() string {
 
 func (m *Manager) ThemeInfo() ThemeInfo { return ThemeInfo{Theme: m.Theme()} }
 
-func (m *Manager) ChromeInfo() ChromeInfo {
-	return ChromeInfo{
-		InsetLeft:  m.bar.Left,
-		InsetRight: m.bar.Right,
-		Height:     m.bar.Height,
-		Bottom:     m.bar.Bottom,
-	}
-}
-
 // SetTitle 更新 tab 条标题（页面经 window.tab.setTitle 调用）。
 func (m *Manager) SetTitle(instanceID, title string) {
 	e, ok := m.entries[instanceID]
@@ -533,6 +632,9 @@ func (m *Manager) SetTitle(instanceID, title string) {
 		return
 	}
 	e.title = title
+	if e.titleSig != nil {
+		m.postUI(func() { e.titleSig.Set(title) })
+	}
 	m.emitChanged()
 }
 
@@ -578,21 +680,26 @@ func ApplyThemeSource(theme string) {
 }
 
 func (m *Manager) applyTheme() {
-	bg := m.theme.Background()
-	_ = m.win.SetBackgroundColor(bg)
-	if m.theme.Theme() == "dark" {
-		m.win.SetWindowButtonsTheme(mygo.ThemeDark)
-	} else {
-		m.win.SetWindowButtonsTheme(mygo.ThemeLight)
+	if m.theme == nil {
+		return
 	}
-	if m.chrome != nil {
-		_ = m.chrome.SetBackgroundColor(bg)
+	bg := m.theme.Background()
+	nextTheme := m.theme.Theme()
+	if m.win != nil {
+		_ = m.win.SetBackgroundColor(bg)
+		if nextTheme == "dark" {
+			m.win.SetWindowButtonsTheme(mygo.ThemeDark)
+		} else {
+			m.win.SetWindowButtonsTheme(mygo.ThemeLight)
+		}
 	}
 	content := m.theme.ContentBackground()
 	for _, e := range m.entries {
-		_ = e.view.SetBackgroundColor(content)
+		if e.view != nil {
+			_ = e.view.SetBackgroundColor(content)
+		}
 	}
-	m.win.Invalidate()
+	m.postUI(func() { m.themeSig.Set(nextTheme) })
 }
 
 func (m *Manager) emitChanged() {

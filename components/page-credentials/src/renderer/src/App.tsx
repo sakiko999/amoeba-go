@@ -5,7 +5,15 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import {
-  Badge,
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  BrandIconBox,
   Button,
   CardGridSkeleton,
   ErrorBanner,
@@ -13,9 +21,13 @@ import {
   PageShell,
   ProgressBar,
   SectionHeader,
+  Spinner,
+  StatusBadge,
+  StatusPill,
+  StudioCard,
 } from "@demo/ui";
-import { Loader2, LogOut, QrCode, ShieldCheck } from "lucide-react";
-import { PlatformIcon, platformColor } from "platform-icons";
+import { LogOut, QrCode, ShieldCheck } from "lucide-react";
+import { PlatformIcon, platformCssColor } from "platform-icons";
 import {
   errText,
   loginCancel,
@@ -33,6 +45,7 @@ export function App(): ReactElement {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [login, setLogin] = useState<LoginState | null>(null);
+  const [logoutTarget, setLogoutTarget] = useState<PlatformStatus | null>(null);
   const loginSeq = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -119,9 +132,6 @@ export function App(): ReactElement {
   };
 
   const doLogout = async (p: PlatformStatus) => {
-    if (!window.confirm(`退出${p.label}登录？将同时清除浏览器里该平台的 cookie。`)) {
-      return;
-    }
     setBusy(p.id);
     setError(null);
     try {
@@ -139,30 +149,25 @@ export function App(): ReactElement {
 
   return (
     <PageShell innerClassName="gap-7 pb-10">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <span className="inline-flex items-center gap-2 rounded-full border border-border/70 bg-card/80 px-3 py-1 text-xs font-medium shadow-2xs backdrop-blur-xs">
-          <span
-            className={
-              loggedInCount > 0
-                ? "size-2 animate-pulse rounded-full bg-emerald-500"
-                : "size-2 rounded-full bg-muted-foreground/50"
-            }
-          />
-          {platforms === null ? (
-            <span>正在同步浏览器登录态</span>
-          ) : (
-            <span className="tabular-nums">
-              已登录 {loggedInCount} / {totalCount} 个平台
-            </span>
-          )}
-        </span>
-      </div>
-
       <PageHeader
         eyebrow="Account Vault"
         icon={<ShieldCheck className="size-5" />}
         title="登录态与密钥"
         description="登录态直接读取浏览器载具 cookie，扫码成功后自动同步；退出登录会同时清除浏览器 cookie 与本地镜像。B 站、斗鱼经 API 出码，登录后回灌浏览器。"
+        actions={
+          <StatusPill
+            tone={loggedInCount > 0 ? "online" : "idle"}
+            pulse={loggedInCount > 0}
+          >
+            {platforms === null ? (
+              <span>正在同步浏览器登录态</span>
+            ) : (
+              <span className="tabular-nums">
+                已登录 {loggedInCount} / {totalCount} 个平台
+              </span>
+            )}
+          </StatusPill>
+        }
       />
 
       {error !== null && <ErrorBanner title="操作失败" message={error} />}
@@ -187,7 +192,7 @@ export function App(): ReactElement {
                 platform={p}
                 busy={busy === p.id}
                 onLogin={() => void startLogin(p)}
-                onLogout={() => void doLogout(p)}
+                onLogout={() => setLogoutTarget(p)}
               />
             ))}
           </div>
@@ -203,6 +208,40 @@ export function App(): ReactElement {
           onRefresh={() => void startLogin({ id: login.platform, label: login.label })}
         />
       )}
+
+      <AlertDialog
+        open={logoutTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setLogoutTarget(null);
+        }}
+      >
+        <AlertDialogContent className="rounded-2xl border-border/80 sm:max-w-md">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              退出 {logoutTarget?.label ?? ""} 登录？
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              将同时清除浏览器载具里该平台的 Cookie 与本地凭据镜像，需要重新扫码才能恢复登录态。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="rounded-xl">取消</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              className="rounded-xl"
+              onClick={() => {
+                if (logoutTarget !== null) {
+                  const target = logoutTarget;
+                  setLogoutTarget(null);
+                  void doLogout(target);
+                }
+              }}
+            >
+              确认退出
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </PageShell>
   );
 }
@@ -218,7 +257,7 @@ function PlatformSessionCard({
   onLogin: () => void;
   onLogout: () => void;
 }): ReactElement {
-  const color = p.color ?? platformColor(p.id);
+  const color = platformCssColor(p.id, p.color);
   const subText = p.loggedIn
     ? p.user !== undefined && p.user !== ""
       ? `账号 ${p.user}`
@@ -226,41 +265,26 @@ function PlatformSessionCard({
     : "浏览器未登录";
 
   return (
-    <article className="group relative flex flex-col gap-4 overflow-hidden rounded-2xl border border-border/80 bg-card/90 p-5 shadow-xs transition-all hover:border-border hover:shadow-md">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-14 -right-14 size-40 rounded-full opacity-20 blur-2xl transition-opacity duration-300 group-hover:opacity-40"
-        style={{
-          background: `radial-gradient(circle, ${color}, transparent 70%)`,
-        }}
-      />
-
+    <StudioCard
+      glow
+      glowSize="lg"
+      accentColor={color}
+      className="flex flex-col gap-4 p-5 hover:border-border hover:shadow-md"
+    >
       <div className="relative flex items-start gap-3.5">
-        <span
-          className="flex size-11 shrink-0 items-center justify-center rounded-2xl border shadow-2xs"
-          style={{
-            backgroundColor: `color-mix(in oklab, ${color} 14%, transparent)`,
-            borderColor: `color-mix(in oklab, ${color} 30%, transparent)`,
-          }}
-        >
+        <BrandIconBox size="lg" accentColor={color}>
           <PlatformIcon namespace={p.id} />
-        </span>
+        </BrandIconBox>
 
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex items-center justify-between gap-2">
             <h3 className="truncate text-base font-semibold tracking-tight">
               {p.label}
             </h3>
-            {p.loggedIn ? (
-              <Badge className="gap-1 border-emerald-500/20 bg-emerald-500/15 text-emerald-600 hover:bg-emerald-500/15 dark:text-emerald-400">
-                <span className="size-1.5 rounded-full bg-current" />
-                已登录
-              </Badge>
-            ) : (
-              <Badge variant="outline" className="text-muted-foreground">
-                未登录
-              </Badge>
-            )}
+            <StatusBadge
+              tone={p.loggedIn ? "success" : "neutral"}
+              label={p.loggedIn ? "已登录" : "未登录"}
+            />
           </div>
           <p className="truncate text-xs text-muted-foreground">
             {subText}
@@ -278,7 +302,7 @@ function PlatformSessionCard({
             onClick={onLogout}
             disabled={busy}
           >
-            {busy ? <Loader2 className="size-3.5 animate-spin" /> : <LogOut className="size-3.5" />}
+            {busy ? <Spinner className="size-3.5" /> : <LogOut className="size-3.5" />}
             退出登录
           </Button>
         ) : (
@@ -293,6 +317,6 @@ function PlatformSessionCard({
           </Button>
         )}
       </div>
-    </article>
+    </StudioCard>
   );
 }

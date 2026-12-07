@@ -1,6 +1,5 @@
-import { LivePage } from "@demo/ui/live";
-import { mountPage } from "./mount";
+import { LivePage, mountThemedPage } from "@demo/ui/live";
 
 import "./styles.css";
 
-mountPage(<LivePage namespace="bili" title="B站直播热门" hotKey="bili:live:hot" />);
+mountThemedPage(<LivePage namespace="bili" title="B站直播热门" hotKey="bili:live:hot" />);

@@ -3,6 +3,6 @@
   "kind": "page",
   "name": "斗鱼热门",
   "version": "0.1.0",
-  "color": "#ff7a00",
+  "color": "#ff5e23",
   "entry": "renderer/index.html"
 }

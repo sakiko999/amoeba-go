@@ -1,8 +1,7 @@
-import { LivePage } from "@demo/ui/live";
-import { mountPage } from "./mount";
+import { LivePage, mountThemedPage } from "@demo/ui/live";
 
 import "./styles.css";
 
-mountPage(
+mountThemedPage(
   <LivePage namespace="youtube" title="YouTube 直播热门" hotKey="youtube:live-hot" />,
 );

@@ -232,6 +232,8 @@ export interface TabApi {
   readonly kind: string;
   /** 更新 tab 条上本 tab 的标题（如 Notes 页同步字数） */
   setTitle(title: string): void;
+  /** 通知宿主页面首帧已绘制完成，可平滑撤除加载遮罩 */
+  ready?(): void;
   close(): void;
   /** IPC 往返演示，resolve "pong:<value> @ <kind>" */
   ping(value: string): Promise<string>;

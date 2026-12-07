@@ -6,7 +6,6 @@ import {
   ChevronRight,
   ExternalLink,
   ImageIcon,
-  Loader2,
   Pause,
   Play,
   RotateCcw,
@@ -15,6 +14,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { Button } from "../components/ui/button";
+import { Spinner } from "../components/ui/spinner";
 import { SocialAudioBar } from "./SocialAudioBar";
 
 export interface SocialStageImage {
@@ -258,7 +258,7 @@ export function SocialMediaStage({
         {(buffering || (Boolean(resolvingVideo) && !hasPostVideo && Boolean(hasVideo))) && (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/30">
             <span className="grid size-12 place-items-center rounded-full bg-zinc-900/80 text-white shadow-lg">
-              <Loader2 className="size-5 animate-spin" aria-hidden="true" />
+              <Spinner className="size-5" aria-hidden="true" />
             </span>
             {resolvingVideo && !hasPostVideo && (
               <span className="rounded-full bg-black/70 px-3 py-1 text-xs text-white/90">

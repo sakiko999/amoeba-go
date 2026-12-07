@@ -1,8 +1,8 @@
 # page-vendor
 
-项目级 renderer 共享层（不是组件）：把 `react / react-dom / @demo/ui / platform-icons`
+项目级 renderer 共享层（不是组件）：把 `react / react-dom / @demo/ui / @demo/ui/live / platform-icons`
 预构建成 ESM，由宿主 `vendor://` 协议提供，页面经 **import map** 解析裸模块名到
-`vendor://app/<file>` —— 全宿主同一 URL = 同一实例，消除每页各带一份 React 的重复。
+`vendor://app/<file>` —— 全宿主同一 URL = 同一实例，消除每页各带一份 React 与公共 UI 的重复。
 
 ## 构建（Bun.build，不是 vite）
 
@@ -12,6 +12,7 @@ bun run --cwd web/page-vendor build   # out/dist + manifest.json
 
 - 每个 entry **单独一次构建**：捆绑自己的包、external 其余共享裸名。
   ⚠️ 绝不能把 entry 自己的包也 external——会产出空 facade，import map 自引用死循环。
+  ⚠️ `demo-ui-live`（`@demo/ui/live`）仅 external `react` 系与 `platform-icons`，**绝不可**把 `@demo/ui` 或 `@demo/ui/live` 列入 `external`（`web/ui/src/live/*` 通过相对路径 `../patterns`、`../components/ui/*` 按需内联，避免直播页拉取 1 MB 全量 `@demo/ui`）。
 - `react-dom` 的根与 `/client` 是同一个 entry（同一实例、scheduler 内联）；
   `react / react-dom` 是 CJS 包，命名导出按运行时实际键面**生成**到 `out/gen/`
   （`export *` 会只剩 default）。
@@ -21,7 +22,7 @@ bun run --cwd web/page-vendor build   # out/dist + manifest.json
 
 ## 消费方式
 
-- 页面 pack（search / profile / credentials）：manifest 存在时以
+- 页面 pack（当前已接入 `home` / `search` / `profile` / `subscriptions` / `credentials` / `settings` / `player-h5`；直播页通过 `@demo/ui/live` 接入）：manifest 存在时以
   `PAGE_VENDOR_EXTERNAL=1` 触发 external 构建（vite `rolldownOptions.external` =
   `SHARED_SPECIFIERS`），各页 vite 插件在 `transformIndexHtml` 时用
   `injectIntoHtmlText` 把 import map 写进 HTML，并给 CSP 追加该内联 map 的
@@ -37,12 +38,12 @@ bun run --cwd web/page-vendor build   # out/dist + manifest.json
 
 同步三处：`SHARED_SPECIFIERS` / `entries` / `importMapOf`（本包），以及各消费方
 vite config 的 `SHARED_EXTERNAL`。CSS 不共享（Tailwind utilities 是页面级生成的）。
-共享包的组件样式不要依赖 Tailwind class：external 后页面扫描不到它的源码，
-尺寸/布局请用内联样式或固定属性。
+共享包的组件样式不要依赖未静态声明的动态 Tailwind class：external 后页面源码由消费方 `@source` 扫描，
+`platform-icons` 仅使用固定属性与内联样式（零 Tailwind `className`）。
 
 ## platform-icons
 
-`web/platform-icons` 是独立 workspace 包：品牌图标、主题色与显示名。
+`web/platform-icons` 是独立 workspace 包：品牌图标、主题色、暗色对比度自适应色值工具与显示名。
 simple-icons 提供单色 SVG，虎牙/斗鱼/抖音用 `assets/*.png` favicon
 （`bun run --cwd web/platform-icons gen:favicons` 生成 `src/favicons.ts`）。
-消费方只需 `import { PlatformIcon, platformColor, platformName } from "platform-icons"`。
+导出：`PlatformIcon`、`PlatformVisual`、`platformColor`、`platformName`、`relativeLuminance`、`platformThemeColors`、`platformCssColor`、`resolvePlatformColor`（须同步维护在 `entries/platform-icons.ts` 具名导出面）。

@@ -7,16 +7,20 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import {
   Badge,
+  BrandIconBox,
   Button,
   CardGridSkeleton,
   EmptyState,
   ErrorBanner,
   PageShell,
+  PlatformFilterChips,
   ProgressBar,
   SectionHeader,
+  StatusPill,
+  StudioCard,
 } from "@demo/ui";
 import { Flame, LayoutGrid, Search, Sparkles, Tv } from "lucide-react";
-import { PlatformIcon, platformColor, platformName as iconPlatformName } from "platform-icons";
+import { PlatformIcon, platformCssColor, platformName as iconPlatformName } from "platform-icons";
 import * as api from "./api";
 import {
   listSubscriptions,
@@ -26,7 +30,6 @@ import {
   type QueryParams,
   type SubscribedEntity,
 } from "./api";
-import { PlatformChips } from "./PlatformChips";
 import { platformName } from "./platforms";
 import { ResultGroup } from "./ResultGroup";
 import { SearchBar } from "./SearchBar";
@@ -183,15 +186,14 @@ export function App(): ReactElement {
   return (
     <PageShell innerClassName="gap-7 pb-10">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <span className="inline-flex items-center gap-2 rounded-full border border-border/70 bg-card/80 px-3 py-1 text-xs font-medium shadow-2xs backdrop-blur-xs">
-          <span className="size-2 animate-pulse rounded-full bg-emerald-500" />
+        <StatusPill tone="online">
           <span>多平台并发检索</span>
           {sources !== null && (
             <span className="text-muted-foreground tabular-nums">
               · 已就绪 {sources.length} 个平台
             </span>
           )}
-        </span>
+        </StatusPill>
         {phase === "done" && (
           <Badge variant="secondary" className="tabular-nums">
             共 {totalItems} 条结果 · {groups.length} 个平台
@@ -221,10 +223,14 @@ export function App(): ReactElement {
             onCancel={stopSearch}
           />
           {sources !== null && sources.length > 0 && (
-            <PlatformChips
-              sources={sources}
-              selected={selected}
-              onSelect={onSelect}
+            <PlatformFilterChips
+              items={sources.map((src) => ({
+                namespace: src.namespace,
+                label: platformName(src.namespace, src.label),
+              }))}
+              value={selected}
+              onChange={onSelect}
+              testIdPrefix="chip"
             />
           )}
           {searching && visibleSources.length > 0 && (
@@ -276,7 +282,14 @@ export function App(): ReactElement {
                   className="space-y-3"
                 >
                   <SectionHeader
-                    icon={<PlatformIcon namespace={src.namespace} />}
+                    icon={
+                      <BrandIconBox
+                        size="sm"
+                        accentColor={platformCssColor(src.namespace)}
+                      >
+                        <PlatformIcon namespace={src.namespace} />
+                      </BrandIconBox>
+                    }
                     title={platformName(src.namespace, src.label)}
                     meta={<span>搜索中…</span>}
                   />
@@ -299,11 +312,7 @@ export function App(): ReactElement {
 function IdleDiscovery(): ReactElement {
   return (
     <div className="space-y-7">
-      <div className="relative overflow-hidden rounded-2xl border border-border/80 bg-card/85 p-6 shadow-xs">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-16 -right-16 size-56 rounded-full bg-primary/15 blur-3xl"
-        />
+      <StudioCard as="div" glow glowSize="lg" className="p-6">
         <div className="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-1.5">
             <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-primary uppercase">
@@ -328,7 +337,7 @@ function IdleDiscovery(): ReactElement {
             ))}
           </div>
         </div>
-      </div>
+      </StudioCard>
 
       <section className="space-y-4" aria-label="快捷逛直播">
         <SectionHeader
@@ -340,29 +349,19 @@ function IdleDiscovery(): ReactElement {
         />
         <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
           {LIVE_HUBS.map((hub) => {
-            const color = platformColor(hub.ns);
+            const color = platformCssColor(hub.ns);
             return (
-              <article
+              <StudioCard
                 key={hub.ns}
-                className="group relative flex flex-col gap-3.5 overflow-hidden rounded-2xl border border-border/80 bg-card/90 p-4 shadow-xs transition-all hover:border-border hover:shadow-md"
+                glow
+                glowSize="md"
+                accentColor={color}
+                className="flex flex-col gap-3.5 p-4 hover:border-border hover:shadow-md"
               >
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -top-12 -right-12 size-32 rounded-full opacity-15 blur-2xl transition-opacity duration-300 group-hover:opacity-35"
-                  style={{
-                    background: `radial-gradient(circle, ${color}, transparent 70%)`,
-                  }}
-                />
                 <div className="relative flex items-center gap-3">
-                  <span
-                    className="flex size-10 shrink-0 items-center justify-center rounded-xl border shadow-2xs"
-                    style={{
-                      backgroundColor: `color-mix(in oklab, ${color} 14%, transparent)`,
-                      borderColor: `color-mix(in oklab, ${color} 30%, transparent)`,
-                    }}
-                  >
+                  <BrandIconBox size="md" accentColor={color} className="size-10 shadow-2xs">
                     <PlatformIcon namespace={hub.ns} />
-                  </span>
+                  </BrandIconBox>
                   <div className="min-w-0">
                     <h3 className="truncate text-sm font-semibold">
                       {iconPlatformName(hub.ns)}
@@ -394,7 +393,7 @@ function IdleDiscovery(): ReactElement {
                     分区
                   </Button>
                 </div>
-              </article>
+              </StudioCard>
             );
           })}
         </div>

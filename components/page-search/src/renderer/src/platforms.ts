@@ -1,1 +1,1 @@
-export { platformColor, platformName } from "platform-icons";
+export { platformName } from "platform-icons";

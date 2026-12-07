@@ -8,8 +8,9 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  Spinner,
 } from "@demo/ui";
-import { CheckCircle2, Clock, Loader2, RefreshCw, XCircle } from "lucide-react";
+import { CheckCircle2, Clock, RefreshCw, XCircle } from "lucide-react";
 import qrcode from "qrcode-generator";
 
 export interface LoginState {
@@ -57,15 +58,15 @@ export function LoginDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="sm:max-w-sm">
+      <DialogContent className="rounded-2xl border-border/80 sm:max-w-sm">
         <DialogHeader>
           <DialogTitle>{state.label}扫码登录</DialogTitle>
           <DialogDescription>{state.message ?? HINTS[state.phase]}</DialogDescription>
         </DialogHeader>
 
-        <div className="flex min-h-52 items-center justify-center rounded-lg border bg-accent/30 p-4">
+        <div className="flex min-h-52 items-center justify-center rounded-xl border bg-accent/30 p-4">
           {state.phase === "loading" && (
-            <Loader2 className="size-8 animate-spin text-muted-foreground" />
+            <Spinner className="size-8 text-muted-foreground" />
           )}
           {state.phase === "qr" && src !== undefined && (
             <img
@@ -83,12 +84,19 @@ export function LoginDialog({
 
         <DialogFooter className="gap-2">
           {state.phase !== "success" && (
-            <Button variant="outline" onClick={onRefresh} disabled={state.phase === "loading"}>
+            <Button
+              variant="outline"
+              className="rounded-xl"
+              onClick={onRefresh}
+              disabled={state.phase === "loading"}
+            >
               <RefreshCw className="size-4" />
               刷新二维码
             </Button>
           )}
-          <Button onClick={onClose}>{state.phase === "success" ? "完成" : "取消"}</Button>
+          <Button className="rounded-xl" onClick={onClose}>
+            {state.phase === "success" ? "完成" : "取消"}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -1,6 +1,5 @@
-import { LivePage } from "@demo/ui/live";
-import { mountPage } from "./mount";
+import { LivePage, mountThemedPage } from "@demo/ui/live";
 
 import "./styles.css";
 
-mountPage(<LivePage namespace="twitch" title="Twitch 热门直播" hotKey="twitch:hot" />);
+mountThemedPage(<LivePage namespace="twitch" title="Twitch 直播热门" hotKey="twitch:hot" />);

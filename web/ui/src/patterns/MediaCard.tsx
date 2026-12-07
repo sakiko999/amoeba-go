@@ -75,6 +75,7 @@ export function MediaCover({
   aspect = "video",
   liveStatus,
   durationSec,
+  topLeft,
   topRight,
   showPlayOverlay = false,
   className,
@@ -83,9 +84,10 @@ export function MediaCover({
   alt?: string;
   fallbackText: string;
   accentColor?: string;
-  aspect?: "video" | "square";
+  aspect?: "video" | "square" | "portrait";
   liveStatus?: string;
   durationSec?: number;
+  topLeft?: ReactNode;
   topRight?: ReactNode;
   showPlayOverlay?: boolean;
   className?: string;
@@ -95,12 +97,18 @@ export function MediaCover({
   const showImage = src !== undefined && src !== "" && failedSrc !== src;
   const durationLabel =
     durationSec !== undefined ? formatDuration(durationSec) : "";
+  const aspectCls =
+    aspect === "video"
+      ? "aspect-video"
+      : aspect === "portrait"
+        ? "aspect-[3/4]"
+        : "aspect-square";
 
   return (
     <div
       className={cn(
         "relative overflow-hidden rounded-lg bg-accent ring-1 ring-border/50",
-        aspect === "video" ? "aspect-video" : "aspect-square",
+        aspectCls,
         className,
       )}
     >
@@ -126,13 +134,20 @@ export function MediaCover({
           {fallbackText.slice(0, 1)}
         </div>
       )}
-      {liveStatus === "live" && (
+      {liveStatus === "live" && topLeft !== undefined ? (
+        <div className="absolute top-1.5 left-1.5 flex items-center gap-1.5">
+          <LiveStatusBadge status="live" variant="overlay" />
+          {topLeft}
+        </div>
+      ) : liveStatus === "live" ? (
         <LiveStatusBadge
           status="live"
           variant="overlay"
           className="absolute top-1.5 left-1.5"
         />
-      )}
+      ) : topLeft !== undefined ? (
+        <div className="absolute top-1.5 left-1.5">{topLeft}</div>
+      ) : null}
       {topRight !== undefined && (
         <div className="absolute top-1.5 right-1.5">{topRight}</div>
       )}

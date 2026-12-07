@@ -1,5 +1,5 @@
 /**
- * 添加订阅弹窗：基于原生 <dialog> + showModal()，支持「搜站内实体」与「手动输入房号/链接」两种方式。
+ * 添加订阅弹窗：基于 @demo/ui Dialog，支持「搜站内实体」与「手动输入房号/链接」两种方式。
  */
 
 import {
@@ -7,21 +7,31 @@ import {
   useId,
   useRef,
   useState,
-  type CSSProperties,
   type FormEvent,
   type ReactElement,
 } from "react";
 import {
   Badge,
   Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
   ErrorBanner,
+  Input,
   LiveStatusBadge,
+  PlatformFilterChips,
   ProgressBar,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
 } from "@demo/ui";
-import { Check, Plus, Search, X } from "lucide-react";
+import { Check, Plus, Search } from "lucide-react";
 import { PlatformIcon } from "platform-icons";
 import {
-  chipAccents,
   displayPlatform,
   MANUAL_PLATFORMS,
   matchEntityForSearch,
@@ -51,118 +61,57 @@ export function SubscribeDialog({
   onClose,
   onFeedback,
 }: SubscribeDialogProps): ReactElement {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
   const [mode, setMode] = useState<Mode>("search");
 
-  useEffect(() => {
-    const dlg = dialogRef.current;
-    if (!dlg) return;
-    if (open && !dlg.open) {
-      dlg.showModal();
-    } else if (!open && dlg.open) {
-      dlg.close();
-    }
-  }, [open]);
-
-  // 针对不支持 closedby 属性的浏览器提供轻点外部关闭回退（pointerdown 与 pointerup 均在外部才触发）
-  useEffect(() => {
-    const dlg = dialogRef.current;
-    if (!dlg || "closedBy" in HTMLDialogElement.prototype) return;
-    const isOutside = (e: PointerEvent): boolean => {
-      const r = dlg.getBoundingClientRect();
-      return (
-        e.clientX < r.left ||
-        e.clientX > r.right ||
-        e.clientY < r.top ||
-        e.clientY > r.bottom
-      );
-    };
-    let pressedOutside = false;
-    const onDown = (e: PointerEvent): void => {
-      pressedOutside = isOutside(e);
-    };
-    const onUp = (e: PointerEvent): void => {
-      if (pressedOutside && isOutside(e)) dlg.close();
-      pressedOutside = false;
-    };
-    dlg.addEventListener("pointerdown", onDown);
-    dlg.addEventListener("pointerup", onUp);
-    return () => {
-      dlg.removeEventListener("pointerdown", onDown);
-      dlg.removeEventListener("pointerup", onUp);
-    };
-  }, []);
-
-  const handleClose = (): void => {
-    const dlg = dialogRef.current;
-    if (dlg) dlg.returnValue = "";
-    onClose();
-  };
-
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
-      {...({ closedby: "any" } as Record<string, string>)}
-      onClose={handleClose}
-      className="subscribe-dialog m-auto max-h-[85dvh] w-[min(92vw,44rem)] overflow-hidden rounded-2xl border border-border bg-card p-0 text-foreground shadow-xl"
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
     >
-      <div className="flex items-center justify-between gap-3 border-b border-border/70 px-5 py-4">
-        <div>
-          <h1 id={titleId} className="text-base font-semibold tracking-tight">
+      <DialogContent className="flex max-h-[85dvh] w-[min(92vw,44rem)] max-w-none flex-col gap-0 overflow-hidden bg-background p-0 sm:max-w-none">
+        <DialogHeader className="gap-1 border-b border-border/70 px-5 py-4 pr-11 text-left">
+          <DialogTitle className="text-base font-semibold tracking-tight">
             添加订阅实体
-          </h1>
-          <p className="text-xs text-muted-foreground">
+          </DialogTitle>
+          <DialogDescription className="text-xs text-muted-foreground">
             跨平台搜索主播/UP 主/频道，或直接输入房间号与个人主页链接
-          </p>
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="flex gap-2 border-b border-border/60 bg-background/40 px-5 py-2.5">
+          <Button
+            type="button"
+            size="sm"
+            variant={mode === "search" ? "default" : "ghost"}
+            className="h-7 rounded-xl px-3 text-xs"
+            onClick={() => setMode("search")}
+          >
+            <Search className="size-3.5" />
+            搜索实体订阅
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={mode === "manual" ? "default" : "ghost"}
+            className="h-7 rounded-xl px-3 text-xs"
+            onClick={() => setMode("manual")}
+          >
+            <Plus className="size-3.5" />
+            手动输入房号 / 链接
+          </Button>
         </div>
-        <Button
-          type="button"
-          size="icon"
-          variant="ghost"
-          className="size-8 rounded-xl"
-          aria-label="关闭添加订阅弹窗"
-          onClick={() => dialogRef.current?.close()}
-        >
-          <X className="size-4" />
-        </Button>
-      </div>
 
-      <div className="flex gap-2 border-b border-border/60 bg-background/40 px-5 py-2.5">
-        <Button
-          type="button"
-          size="sm"
-          variant={mode === "search" ? "default" : "ghost"}
-          className="h-7 rounded-xl px-3 text-xs"
-          onClick={() => setMode("search")}
-        >
-          <Search className="size-3.5" />
-          搜索实体订阅
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant={mode === "manual" ? "default" : "ghost"}
-          className="h-7 rounded-xl px-3 text-xs"
-          onClick={() => setMode("manual")}
-        >
-          <Plus className="size-3.5" />
-          手动输入房号 / 链接
-        </Button>
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-        {mode === "search" ? (
-          <SearchSubscribePane entities={entities} onFeedback={onFeedback} dialogOpen={open} />
-        ) : (
-          <ManualSubscribePane
-            onDone={() => dialogRef.current?.close()}
-            onFeedback={onFeedback}
-          />
-        )}
-      </div>
-    </dialog>
+        <div className="ui-scrollbar min-h-0 flex-1 overflow-y-auto px-5 py-4">
+          {mode === "search" ? (
+            <SearchSubscribePane entities={entities} onFeedback={onFeedback} dialogOpen={open} />
+          ) : (
+            <ManualSubscribePane onDone={onClose} onFeedback={onFeedback} />
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -264,14 +213,14 @@ function SearchSubscribePane({
           实体关键词（主播名、UP 主、频道或房号）
         </label>
         <div className="flex gap-2">
-          <input
+          <Input
             ref={inputRef}
             id={inputId}
             type="search"
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
             placeholder="输入名称搜索各平台创作者..."
-            className="h-9 min-w-0 flex-1 rounded-xl border border-border bg-background px-3 text-sm outline-none focus-visible:border-primary"
+            className="h-9 min-w-0 flex-1 rounded-xl bg-background text-sm"
           />
           <Button type="submit" size="sm" className="h-9 rounded-xl px-4" disabled={keyword.trim() === "" || searching}>
             <Search className="size-3.5" />
@@ -279,23 +228,17 @@ function SearchSubscribePane({
           </Button>
         </div>
         {sources.length > 0 && (
-          <fieldset className="m-0 flex flex-wrap gap-1.5 border-0 p-0" aria-label="指定搜索平台">
-            <FilterChip
-              active={selectedNs === null}
-              namespace="all"
-              label="全部平台"
-              onClick={() => setSelectedNs(null)}
-            />
-            {sources.map((src) => (
-              <FilterChip
-                key={src.namespace}
-                active={selectedNs === src.namespace}
-                namespace={src.namespace}
-                label={displayPlatform(src.namespace, src.label)}
-                onClick={() => setSelectedNs(src.namespace)}
-              />
-            ))}
-          </fieldset>
+          <PlatformFilterChips
+            items={sources.map((src) => ({
+              namespace: src.namespace,
+              label: displayPlatform(src.namespace, src.label),
+            }))}
+            value={selectedNs}
+            onChange={setSelectedNs}
+            size="sm"
+            showCheck={false}
+            ariaLabel="指定搜索平台"
+          />
         )}
       </form>
 
@@ -399,18 +342,21 @@ function ManualSubscribePane({
         <label htmlFor={platformId} className="block text-xs font-medium">
           所属平台
         </label>
-        <select
-          id={platformId}
-          value={platform}
-          onChange={(e) => setPlatform(e.target.value)}
-          className="h-9 w-full rounded-xl border border-border bg-background px-3 text-sm outline-none focus-visible:border-primary"
-        >
-          {MANUAL_PLATFORMS.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.label}
-            </option>
-          ))}
-        </select>
+        <Select value={platform} onValueChange={setPlatform}>
+          <SelectTrigger
+            id={platformId}
+            className="h-9 w-full rounded-xl bg-background text-sm"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {MANUAL_PLATFORMS.map((p) => (
+              <SelectItem key={p.id} value={p.id}>
+                {p.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
 
       <div className="space-y-1.5">
@@ -420,7 +366,7 @@ function ManualSubscribePane({
         <p id={hintId} className="text-[11px] text-muted-foreground">
           支持示例：{meta.placeholder}
         </p>
-        <input
+        <Input
           id={valueId}
           type="text"
           required
@@ -428,7 +374,7 @@ function ManualSubscribePane({
           value={input}
           onChange={(e) => setInput(e.target.value)}
           placeholder="粘贴链接或直接输入 ID"
-          className="h-9 w-full rounded-xl border border-border bg-background px-3 text-sm outline-none focus-visible:border-primary"
+          className="h-9 w-full rounded-xl bg-background text-sm"
         />
       </div>
 
@@ -436,13 +382,13 @@ function ManualSubscribePane({
         <label htmlFor={nameId} className="block text-xs font-medium">
           备注名称（可选）
         </label>
-        <input
+        <Input
           id={nameId}
           type="text"
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="留空时将在刷新状态后自动补全主播名"
-          className="h-9 w-full rounded-xl border border-border bg-background px-3 text-sm outline-none focus-visible:border-primary"
+          className="h-9 w-full rounded-xl bg-background text-sm"
         />
       </div>
 
@@ -455,44 +401,5 @@ function ManualSubscribePane({
         </Button>
       </div>
     </form>
-  );
-}
-
-function FilterChip({
-  active,
-  namespace,
-  label,
-  onClick,
-}: {
-  active: boolean;
-  namespace: string;
-  label: string;
-  onClick: () => void;
-}): ReactElement {
-  const accent = chipAccents(namespace);
-  const style: CSSProperties | undefined =
-    active && namespace !== "all"
-      ? ({
-          "--chip-accent-light": accent.light,
-          "--chip-accent-dark": accent.dark,
-        } as CSSProperties)
-      : undefined;
-
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      style={style}
-      onClick={onClick}
-      className={
-        "platform-chip inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-all " +
-        (active
-          ? "font-semibold text-foreground"
-          : "border-border bg-card/85 text-muted-foreground hover:text-foreground")
-      }
-    >
-      {namespace !== "all" && <PlatformIcon namespace={namespace} />}
-      <span>{label}</span>
-    </button>
   );
 }

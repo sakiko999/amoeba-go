@@ -3,6 +3,6 @@
   "kind": "page",
   "name": "B站热门",
   "version": "0.1.0",
-  "color": "#23ade5",
+  "color": "#00A1D6",
   "entry": "renderer/index.html"
 }

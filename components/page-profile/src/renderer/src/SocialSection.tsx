@@ -7,12 +7,22 @@ import {
   EmptyState,
   ErrorBanner,
   formatCompactCount,
+  formatRelativeTime,
+  MediaCover,
   ProgressBar,
   SectionHeader,
+  SocialDetailDialog,
+  Spinner,
+  UserAvatar,
 } from "@demo/ui";
-import { Heart, Loader2, MessageCircle, Music2, Play, Repeat2, Sparkles } from "lucide-react";
-import { social, type ProfileSocialImage, type ProfileSocialItem } from "./host";
-import { SocialDetailDialog } from "./SocialDetailDialog";
+import { Heart, MessageCircle, Music2, Play, Repeat2, Sparkles } from "lucide-react";
+import {
+  play,
+  social,
+  socialDetail,
+  type ProfileSocialImage,
+  type ProfileSocialItem,
+} from "./host";
 import { usePaginatedFeed } from "./usePaginatedFeed";
 
 interface SocialSectionProps {
@@ -25,19 +35,6 @@ function socialTitleOf(platform: string): string {
   if (platform === "xhs") return "小红书笔记";
   if (platform === "douyin") return "抖音作品";
   return "动态";
-}
-
-function formatPublishedAt(ms?: number): string {
-  if (ms === undefined || ms <= 0) return "";
-  const d = new Date(ms);
-  const diffMin = Math.floor((Date.now() - ms) / 60000);
-  if (diffMin >= 0 && diffMin < 60) return `${Math.max(1, diffMin)} 分钟前`;
-  const diffHour = Math.floor(diffMin / 60);
-  if (diffHour >= 0 && diffHour < 24) return `${diffHour} 小时前`;
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return y === new Date().getFullYear() ? `${m}-${day}` : `${y}-${m}-${day}`;
 }
 
 export function SocialSection({ platform, accentColor }: SocialSectionProps): ReactElement {
@@ -62,7 +59,7 @@ export function SocialSection({ platform, accentColor }: SocialSectionProps): Re
         count={items.length > 0 ? `${items.length} 条` : undefined}
         meta={
           loading === "first" ? (
-            <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
+            <Spinner className="size-3.5 text-muted-foreground" />
           ) : undefined
         }
       />
@@ -118,13 +115,13 @@ export function SocialSection({ platform, accentColor }: SocialSectionProps): Re
           <Button
             variant="outline"
             size="sm"
-            className="min-w-28"
+            className="min-w-28 rounded-xl"
             disabled={loading !== null}
             onClick={loadMore}
           >
             {loading === "more" ? (
               <>
-                <Loader2 className="size-3.5 animate-spin" />
+                <Spinner className="size-3.5" />
                 加载中…
               </>
             ) : (
@@ -135,12 +132,23 @@ export function SocialSection({ platform, accentColor }: SocialSectionProps): Re
       )}
 
       <SocialDetailDialog
+        key={active ? active.item.id : "closed"}
         platform={platform}
         accentColor={accentColor}
         item={active?.item ?? null}
         initialImageIndex={active?.imageIndex ?? 0}
+        loadDetail={socialDetail}
         onClose={() => setActive(null)}
-        formatTime={formatPublishedAt}
+        onOpenPlayer={(shown) => {
+          if (shown.url !== undefined && shown.url !== "") {
+            void play({
+              namespace: platform,
+              url: shown.url,
+              title: shown.title,
+              kind: "video",
+            });
+          }
+        }}
       />
     </section>
   );
@@ -157,7 +165,6 @@ function MediaNoteCard({
   accentColor: string;
   onOpen: (item: ProfileSocialItem, imageIndex?: number) => void;
 }): ReactElement {
-  const [imgFailed, setImgFailed] = useState(false);
   const cover = item.thumbnail ?? item.images?.[0]?.url;
   const hasLive = item.images?.some((img) => Boolean(img.liveVideo)) ?? false;
 
@@ -167,38 +174,30 @@ function MediaNoteCard({
       onClick={() => onOpen(item, 0)}
       className="group flex flex-col overflow-hidden rounded-2xl border border-border/80 bg-card/90 text-left shadow-xs transition-all hover:-translate-y-0.5 hover:border-border hover:shadow-md focus-visible:outline-2 focus-visible:outline-primary"
     >
-      <div className="relative aspect-[3/4] w-full overflow-hidden bg-accent">
-        {cover !== undefined && cover !== "" && !imgFailed ? (
-          <img
-            src={cover}
-            alt={item.title}
-            loading="lazy"
-            decoding="async"
-            referrerPolicy="no-referrer"
-            onError={() => setImgFailed(true)}
-            className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-          />
-        ) : (
-          <div
-            className="flex size-full items-center justify-center text-sm font-medium text-white/90"
-            style={{ backgroundColor: accentColor }}
-          >
-            {platform === "douyin" ? "抖音作品" : "小红书笔记"}
-          </div>
-        )}
-        {(item.hasVideo || hasLive) && (
-          <span className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs">
-            <Play className="size-3 fill-current" />
-            {item.hasVideo ? "视频" : "实况"}
-          </span>
-        )}
-        {Boolean(item.audio) && (
-          <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs">
-            <Music2 className="size-3" />
-            配乐
-          </span>
-        )}
-      </div>
+      <MediaCover
+        src={cover}
+        alt={item.title}
+        fallbackText={item.title || (platform === "douyin" ? "抖音作品" : "小红书笔记")}
+        accentColor={accentColor}
+        aspect="portrait"
+        className="w-full rounded-none border-b border-border/50 ring-0"
+        topLeft={
+          item.audio ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs">
+              <Music2 className="size-3" />
+              配乐
+            </span>
+          ) : undefined
+        }
+        topRight={
+          item.hasVideo || hasLive ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs">
+              <Play className="size-3 fill-current" />
+              {item.hasVideo ? "视频" : "实况"}
+            </span>
+          ) : undefined
+        }
+      />
       <div className="flex flex-1 flex-col gap-2 p-3">
         <p className="line-clamp-2 text-sm font-medium leading-snug">{item.title}</p>
         <div className="mt-auto flex items-center justify-between text-xs text-muted-foreground">
@@ -227,29 +226,19 @@ function FeedPostCard({
   const body = (item.content ?? item.title ?? "").trim();
   const isLong = body.length > 180 || body.split("\n").length > 4;
   const imgs = item.images ?? [];
-  const timeText = formatPublishedAt(item.publishedAt);
+  const timeText = formatRelativeTime(item.publishedAt);
 
   return (
     <article className="flex flex-col gap-3 rounded-2xl border border-border/80 bg-card/90 p-4 shadow-xs transition-colors hover:border-border sm:p-5">
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
-          {item.author?.avatar ? (
-            <img
-              src={item.author.avatar}
-              alt={item.author.name}
-              loading="lazy"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              className="size-8 shrink-0 rounded-full object-cover ring-1 ring-border/60"
-            />
-          ) : (
-            <span
-              className="flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
-              style={{ backgroundColor: accentColor }}
-            >
-              {(item.author?.name ?? "动").slice(0, 1)}
-            </span>
-          )}
+          <UserAvatar
+            src={item.author?.avatar}
+            name={item.author?.name ?? "动态"}
+            alt={item.author?.name ?? "动态"}
+            accentColor={accentColor}
+            size="sm"
+          />
           <div className="min-w-0">
             <p className="truncate text-sm font-medium">{item.author?.name ?? "动态"}</p>
             {timeText !== "" && <p className="text-xs text-muted-foreground">{timeText}</p>}

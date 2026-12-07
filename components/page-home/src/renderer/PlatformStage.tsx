@@ -1,9 +1,16 @@
 /** 首页直播平台舞台与快捷筛选直达列表。 */
 
 import { useState, type ReactElement } from "react";
-import { Badge, Button, EmptyState } from "@demo/ui";
+import {
+  Badge,
+  BrandIconBox,
+  Button,
+  EmptyState,
+  SegmentedControl,
+  StudioCard,
+} from "@demo/ui";
 import { ArrowUpRight, Flame, LayoutGrid, SearchX, Tv } from "lucide-react";
-import { PlatformIcon, platformColor, platformName } from "platform-icons";
+import { PlatformIcon, platformCssColor, platformName } from "platform-icons";
 import {
   descriptionOf,
   type PageKind,
@@ -48,30 +55,12 @@ export function PlatformStage({
           </div>
         </div>
 
-        <fieldset
-          aria-label="按地区筛选平台"
-          className="m-0 inline-flex items-center gap-1 rounded-xl border border-border/80 bg-card/80 p-1 shadow-2xs"
-        >
-          {REGION_TABS.map((tab) => {
-            const active = region === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setRegion(tab.id)}
-                className={
-                  "rounded-lg px-3 py-1 text-xs font-medium transition-all focus-visible:outline-2 focus-visible:outline-primary " +
-                  (active
-                    ? "bg-primary text-primary-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground")
-                }
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </fieldset>
+        <SegmentedControl
+          options={REGION_TABS}
+          value={region}
+          onChange={setRegion}
+          ariaLabel="按地区筛选平台"
+        />
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -91,29 +80,24 @@ function PlatformStageCard({
   onOpen: (id: string) => void;
 }): ReactElement {
   const { hot, category } = hub;
-  const color = platformColor(hub.namespace);
+  const color = platformCssColor(hub.namespace);
   const name = platformName(hub.namespace);
 
   return (
-    <article className="group relative flex flex-col gap-4 overflow-hidden rounded-2xl border border-border/80 bg-card/90 p-5 shadow-xs transition-all hover:border-border hover:shadow-md">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-14 -right-14 size-40 rounded-full opacity-20 blur-2xl transition-opacity duration-300 group-hover:opacity-40"
-        style={{
-          background: `radial-gradient(circle, ${color}, transparent 70%)`,
-        }}
-      />
-
+    <StudioCard
+      glow
+      glowSize="lg"
+      accentColor={color}
+      className="flex flex-col gap-4 p-5 hover:border-border hover:shadow-md"
+    >
       <div className="relative flex items-start gap-3.5">
-        <span
-          className="flex size-12 shrink-0 items-center justify-center rounded-2xl border shadow-2xs transition-transform duration-200 group-hover:scale-105"
-          style={{
-            backgroundColor: `color-mix(in oklab, ${color} 14%, transparent)`,
-            borderColor: `color-mix(in oklab, ${color} 30%, transparent)`,
-          }}
+        <BrandIconBox
+          size="xl"
+          accentColor={color}
+          className="transition-transform duration-200 group-hover:scale-105"
         >
           <PlatformIcon namespace={hub.namespace} />
-        </span>
+        </BrandIconBox>
 
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex items-center justify-between gap-2">
@@ -156,7 +140,7 @@ function PlatformStageCard({
           </Button>
         )}
       </div>
-    </article>
+    </StudioCard>
   );
 }
 
@@ -178,7 +162,7 @@ export function QuickMatchResults({
         title={`没有匹配「${query.trim()}」的页面`}
         description="可以尝试输入 B站、斗鱼、虎牙、抖音、Twitch、YouTube、热门、分区或搜索"
         action={
-          <Button size="sm" variant="outline" onClick={onClear}>
+          <Button size="sm" variant="outline" className="rounded-xl" onClick={onClear}>
             清空筛选条件
           </Button>
         }
@@ -193,7 +177,7 @@ export function QuickMatchResults({
           找到 <span className="text-foreground tabular-nums">{matches.length}</span>{" "}
           个匹配入口（按 Enter 直接打开第一项）
         </p>
-        <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={onClear}>
+        <Button size="sm" variant="ghost" className="h-7 rounded-xl px-2 text-xs" onClick={onClear}>
           返回首页视图
         </Button>
       </div>
@@ -203,17 +187,15 @@ export function QuickMatchResults({
           const ns = kind.id.replace(/-(hot|category)$/, "");
           const isFirst = index === 0;
           return (
-            <article
+            <StudioCard
               key={kind.id}
-              className={
-                "group relative flex flex-col gap-2 rounded-2xl border bg-card p-4 shadow-xs transition-all hover:border-primary/50 hover:shadow-sm " +
-                (isFirst ? "border-primary/45 ring-1 ring-primary/20" : "")
-              }
+              interactive
+              className={`flex flex-col gap-2 p-4 ${isFirst ? "border-primary/45 ring-1 ring-primary/20" : ""}`}
             >
               <div className="flex items-center gap-3">
-                <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-border/70 bg-background/70">
+                <BrandIconBox size="md" accentColor={platformCssColor(ns, kind.color)}>
                   <PlatformIcon namespace={ns} />
-                </span>
+                </BrandIconBox>
                 <div className="min-w-0 flex-1">
                   <h3 className="truncate text-sm font-semibold">
                     <button
@@ -236,7 +218,7 @@ export function QuickMatchResults({
                   <ArrowUpRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
                 )}
               </div>
-            </article>
+            </StudioCard>
           );
         })}
       </div>

@@ -1,19 +1,21 @@
 /** 全部订阅实体状态网格：清晰呈现每条实体的在线状态、标识、最近检查时间与快捷操作。 */
 
-import { useState, type ReactElement } from "react";
+import type { ReactElement } from "react";
 import {
-  Badge,
   Button,
+  EmptyState,
+  FilterPillGroup,
   formatCompactCount,
-  LiveStatusBadge,
   SectionHeader,
+  StatusBadge,
+  StudioCard,
+  UserAvatar,
 } from "@demo/ui";
 import { Play, RefreshCw, Trash2, UserRound, Users } from "lucide-react";
-import { PlatformIcon } from "platform-icons";
+import { PlatformIcon, platformCssColor } from "platform-icons";
 import {
   displayPlatform,
   formatTime,
-  resolveAccent,
   supportsProfile,
   type SubscribedEntity,
 } from "./api";
@@ -31,7 +33,6 @@ interface EntityGridProps {
   entities: SubscribedEntity[];
   statusFilter: EntityStatusFilter;
   counts: EntityStatusCounts;
-  isDark: boolean;
   refreshingKey: string | null;
   onStatusFilterChange: (next: EntityStatusFilter) => void;
   onPlay: (entity: SubscribedEntity) => void;
@@ -51,7 +52,6 @@ export function EntityGrid({
   entities,
   statusFilter,
   counts,
-  isDark,
   refreshingKey,
   onStatusFilterChange,
   onPlay,
@@ -67,42 +67,28 @@ export function EntityGrid({
         count={entities.length}
         description="支持单条检测状态、查看主页或移除订阅"
         action={
-          <fieldset aria-label="按开播状态筛选" className="m-0 flex flex-wrap items-center gap-1.5 border-0 p-0">
-            {STATUS_PILLS.map((pill) => {
-              const active = statusFilter === pill.id;
-              return (
-                <button
-                  key={pill.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => onStatusFilterChange(pill.id)}
-                  className={
-                    "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-primary " +
-                    (active
-                      ? "border-primary/50 bg-primary/12 font-semibold text-foreground"
-                      : "border-border/80 bg-card/80 text-muted-foreground hover:text-foreground")
-                  }
-                >
-                  <span>{pill.label}</span>
-                  <span className="text-[11px] opacity-75 tabular-nums">{counts[pill.id]}</span>
-                </button>
-              );
-            })}
-          </fieldset>
+          <FilterPillGroup<EntityStatusFilter>
+            size="sm"
+            ariaLabel="按开播状态筛选"
+            options={STATUS_PILLS.map((pill) => ({
+              id: pill.id,
+              label: pill.label,
+              count: counts[pill.id],
+            }))}
+            value={statusFilter}
+            onChange={onStatusFilterChange}
+          />
         }
       />
 
       {entities.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-border/80 bg-card/40 px-5 py-8 text-center text-xs text-muted-foreground">
-          当前筛选条件下没有匹配的订阅实体
-        </div>
+        <EmptyState variant="compact" title="当前筛选条件下没有匹配的订阅实体" />
       ) : (
         <div className="grid gap-3.5 md:grid-cols-2 xl:grid-cols-3">
           {entities.map((entity) => (
             <EntityStatusCard
               key={entity.key}
               entity={entity}
-              isDark={isDark}
               busy={refreshingKey === entity.key}
               onPlay={onPlay}
               onOpenProfile={onOpenProfile}
@@ -118,7 +104,6 @@ export function EntityGrid({
 
 function EntityStatusCard({
   entity,
-  isDark,
   busy,
   onPlay,
   onOpenProfile,
@@ -126,15 +111,13 @@ function EntityStatusCard({
   onUnsubscribe,
 }: {
   entity: SubscribedEntity;
-  isDark: boolean;
   busy: boolean;
   onPlay: (entity: SubscribedEntity) => void;
   onOpenProfile: (entity: SubscribedEntity) => void;
   onRefreshOne: (entity: SubscribedEntity) => void;
   onUnsubscribe: (entity: SubscribedEntity) => void;
 }): ReactElement {
-  const [avatarFailed, setAvatarFailed] = useState(false);
-  const accent = resolveAccent(entity.platform, isDark);
+  const accent = platformCssColor(entity.platform);
   const label = displayPlatform(entity.platform);
   const isLive = entity.liveStatus === "live";
   const idLabel = entity.roomId
@@ -144,45 +127,34 @@ function EntityStatusCard({
       : null;
 
   return (
-    <article
-      className={
-        "group relative flex flex-col gap-3 overflow-hidden rounded-2xl border bg-card/90 p-4 shadow-xs transition-all hover:shadow-md " +
-        (isLive ? "border-red-500/35" : "border-border/80 hover:border-border")
-      }
+    <StudioCard
+      glow
+      glowSize="md"
+      accentColor={accent}
+      tone={isLive ? "live" : "default"}
+      className={`flex flex-col gap-3 p-4 hover:shadow-md ${isLive ? "" : "hover:border-border"}`}
     >
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-12 -right-12 size-32 rounded-full opacity-15 blur-2xl transition-opacity duration-300 group-hover:opacity-30"
-        style={{
-          background: `radial-gradient(circle, ${accent}, transparent 70%)`,
-        }}
-      />
-
       <div className="relative flex items-start gap-3">
-        <div
-          className={
-            "flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-full text-sm font-bold text-white " +
-            (isLive ? "ring-2 ring-red-500/70" : "ring-1 ring-border")
-          }
-          style={{ backgroundColor: accent }}
-        >
-          {entity.avatar && !avatarFailed ? (
-            <img
-              src={entity.avatar}
-              alt={entity.name}
-              referrerPolicy="no-referrer"
-              className="size-full object-cover"
-              onError={() => setAvatarFailed(true)}
-            />
-          ) : (
-            (entity.name || label).slice(0, 1)
-          )}
-        </div>
+        <UserAvatar
+          src={entity.avatar}
+          name={entity.name}
+          fallbackText={label}
+          accentColor={accent}
+          size="lg"
+          ringTone={isLive ? "live" : "default"}
+        />
 
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="truncate text-sm font-semibold">{entity.name}</h3>
-            <StatusBadge entity={entity} />
+            {entity.liveStatus === "live" || entity.liveStatus === "offline" ? (
+              <StatusBadge tone={entity.liveStatus} />
+            ) : (
+              <StatusBadge
+                tone="neutral"
+                label={entity.liveStatus === "unsupported" ? "仅关注" : "待检测"}
+              />
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
@@ -267,24 +239,6 @@ function EntityStatusCard({
           </Button>
         </div>
       </div>
-    </article>
-  );
-}
-
-function StatusBadge({ entity }: { entity: SubscribedEntity }): ReactElement {
-  if (entity.liveStatus === "live" || entity.liveStatus === "offline") {
-    return <LiveStatusBadge status={entity.liveStatus} />;
-  }
-  if (entity.liveStatus === "unsupported") {
-    return (
-      <Badge variant="outline" className="text-muted-foreground">
-        仅关注
-      </Badge>
-    );
-  }
-  return (
-    <Badge variant="outline" className="text-muted-foreground">
-      待检测
-    </Badge>
+    </StudioCard>
   );
 }

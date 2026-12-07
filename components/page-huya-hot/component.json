@@ -3,6 +3,6 @@
   "kind": "page",
   "name": "虎牙热门",
   "version": "0.1.0",
-  "color": "#ff9d2e",
+  "color": "#ff8d28",
   "entry": "renderer/index.html"
 }

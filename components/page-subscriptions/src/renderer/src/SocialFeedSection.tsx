@@ -8,26 +8,31 @@ import {
   CardGridSkeleton,
   EmptyState,
   ErrorBanner,
+  FilterPillGroup,
   ProgressBar,
   SectionHeader,
+  SocialDetailDialog,
+  Spinner,
 } from "@demo/ui";
-import { Loader2, Plus, RefreshCw, Sparkles } from "lucide-react";
-import { PlatformIcon } from "platform-icons";
+import { Plus, RefreshCw, Sparkles } from "lucide-react";
+import { PlatformIcon, platformCssColor } from "platform-icons";
 import {
   displayPlatform,
+  fetchSocialDetail,
   fetchSocialFeed,
   fetchSocialMore,
   formatTime,
+  playSocialVideo,
   socialEntryKey,
   supportsSocial,
   type RefreshError,
   type SocialEntry,
+  type SocialItem,
   type SocialSource,
   type SubscribedEntity,
 } from "./api";
 import { MasonryWaterfall } from "./MasonryWaterfall";
 import { SocialCard } from "./SocialCard";
-import { SocialDetailModal } from "./SocialDetailModal";
 
 type ContentFilter = "all" | "media" | "multi" | "video" | "text";
 
@@ -57,7 +62,6 @@ interface SocialFeedSectionProps {
   entities: SubscribedEntity[];
   platformFilter: string | null;
   keyword: string;
-  isDark: boolean;
   onOpenProfile: (entity: SubscribedEntity) => void;
   onAddSubscription: () => void;
 }
@@ -67,7 +71,6 @@ export function SocialFeedSection({
   entities,
   platformFilter,
   keyword,
-  isDark,
   onOpenProfile,
   onAddSubscription,
 }: SocialFeedSectionProps): ReactElement {
@@ -236,6 +239,14 @@ export function SocialFeedSection({
     }
   };
 
+  const loadSocialItemDetail = useCallback(
+    (item: SocialItem) => {
+      if (activeEntry === null) return Promise.resolve(item);
+      return fetchSocialDetail(activeEntry.platform, item);
+    },
+    [activeEntry],
+  );
+
   if (socialEntities.length === 0) {
     return (
       <section aria-label="社交媒体" className="space-y-4">
@@ -246,7 +257,7 @@ export function SocialFeedSection({
           description="关注微博博主、小红书作者、抖音创作者或带有 UID 的 B 站 UP 主后，这里会自动聚合展示其最新视频、实况图与图文瀑布流。"
           className="border-border/80 bg-card/80 shadow-xs"
           action={
-            <Button type="button" size="sm" onClick={onAddSubscription}>
+            <Button type="button" size="sm" className="rounded-xl" onClick={onAddSubscription}>
               <Plus className="size-3.5" />
               添加关注账号
             </Button>
@@ -280,70 +291,33 @@ export function SocialFeedSection({
       />
 
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <fieldset aria-label="按内容形态筛选" className="m-0 flex flex-wrap gap-1.5 border-0 p-0">
-          {CONTENT_FILTERS.map((f) => {
-            const active = contentFilter === f.id;
-            return (
-              <button
-                key={f.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setContentFilter(f.id)}
-                className={
-                  "rounded-full border px-3 py-1 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-primary " +
-                  (active
-                    ? "border-primary/50 bg-primary/12 font-semibold text-foreground"
-                    : "border-border/80 bg-card/80 text-muted-foreground hover:text-foreground")
-                }
-              >
-                {f.label}
-              </button>
-            );
-          })}
-        </fieldset>
+        <FilterPillGroup<ContentFilter>
+          ariaLabel="按内容形态筛选"
+          options={CONTENT_FILTERS.map((f) => ({ id: f.id, label: f.label }))}
+          value={contentFilter}
+          onChange={setContentFilter}
+        />
 
         {sources.length > 1 && (
-          <fieldset aria-label="按关注作者筛选" className="m-0 flex flex-wrap gap-1.5 border-0 p-0">
-            <button
-              type="button"
-              aria-pressed={authorFilter === null}
-              onClick={() => setAuthorFilter(null)}
-              className={
-                "rounded-full border px-2.5 py-1 text-xs transition-colors " +
-                (authorFilter === null
-                  ? "border-primary/50 bg-primary/12 font-semibold text-foreground"
-                  : "border-border/80 bg-card/80 text-muted-foreground hover:text-foreground")
-              }
-            >
-              全部作者
-            </button>
-            {sources.map((src) => {
-              const active = authorFilter === src.entityKey;
-              return (
-                <button
-                  key={src.entityKey}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setAuthorFilter(active ? null : src.entityKey)}
-                  title={src.error ? `${src.name} 拉取失败：${src.error}` : src.name}
-                  className={
-                    "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors " +
-                    (active
-                      ? "border-primary/50 bg-primary/12 font-semibold text-foreground"
-                      : "border-border/80 bg-card/80 text-muted-foreground hover:text-foreground")
-                  }
-                >
-                  <PlatformIcon namespace={src.platform} />
-                  <span className="max-w-24 truncate">{src.name}</span>
-                  {src.error ? (
-                    <span className="size-1.5 rounded-full bg-destructive" aria-hidden="true" />
-                  ) : (
-                    <span className="text-[11px] opacity-75 tabular-nums">{src.count}</span>
-                  )}
-                </button>
-              );
-            })}
-          </fieldset>
+          <FilterPillGroup<string>
+            size="sm"
+            ariaLabel="按关注作者筛选"
+            value={authorFilter ?? "__all__"}
+            onChange={(next) =>
+              setAuthorFilter(next === "__all__" || next === authorFilter ? null : next)
+            }
+            options={[
+              { id: "__all__", label: "全部作者" },
+              ...sources.map((src) => ({
+                id: src.entityKey,
+                label: src.name,
+                icon: <PlatformIcon namespace={src.platform} />,
+                count: src.error ? undefined : src.count,
+                hasError: Boolean(src.error),
+                title: src.error ? `${src.name} 拉取失败：${src.error}` : src.name,
+              })),
+            ]}
+          />
         )}
       </div>
 
@@ -362,9 +336,14 @@ export function SocialFeedSection({
           <CardGridSkeleton count={6} columns={3} itemHeightClass="h-48" />
         </div>
       ) : filteredItems.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-border/80 bg-card/45 px-5 py-8 text-center text-xs text-muted-foreground">
-          {items.length === 0 ? "暂无可展示的公开动态或笔记" : "当前筛选条件下没有匹配的动态，切回「全部」查看。"}
-        </div>
+        <EmptyState
+          variant="compact"
+          title={
+            items.length === 0
+              ? "暂无可展示的公开动态或笔记"
+              : "当前筛选条件下没有匹配的动态，切回「全部」查看。"
+          }
+        />
       ) : (
         <MasonryWaterfall
           entries={filteredItems}
@@ -373,7 +352,6 @@ export function SocialFeedSection({
           renderEntry={(entry) => (
             <SocialCard
               entry={entry}
-              isDark={isDark}
               onOpenDetail={(e) => setActiveEntry(e)}
               onOpenAuthor={openAuthorByEntry}
             />
@@ -395,7 +373,7 @@ export function SocialFeedSection({
           >
             {loadingMore ? (
               <>
-                <Loader2 className="size-3.5 animate-spin" />
+                <Spinner className="size-3.5" />
                 正在加载…
               </>
             ) : (
@@ -405,11 +383,30 @@ export function SocialFeedSection({
         </div>
       )}
 
-      <SocialDetailModal
-        entry={activeEntry}
-        isDark={isDark}
+      <SocialDetailDialog<SocialItem>
+        key={activeEntry ? socialEntryKey(activeEntry) : "closed"}
+        item={activeEntry?.item ?? null}
+        platform={activeEntry?.platform ?? ""}
+        platformLabel={activeEntry ? displayPlatform(activeEntry.platform) : undefined}
+        accentColor={activeEntry ? platformCssColor(activeEntry.platform) : undefined}
+        authorName={
+          activeEntry
+            ? activeEntry.entityName || activeEntry.item.author?.name || "动态"
+            : undefined
+        }
+        authorAvatar={
+          activeEntry
+            ? activeEntry.item.author?.avatar || activeEntry.entityAvatar
+            : undefined
+        }
         onClose={() => setActiveEntry(null)}
-        onOpenAuthor={openAuthorByEntry}
+        loadDetail={loadSocialItemDetail}
+        onOpenAuthor={activeEntry ? () => openAuthorByEntry(activeEntry) : undefined}
+        onOpenPlayer={
+          activeEntry
+            ? (shown) => void playSocialVideo({ ...activeEntry, item: shown })
+            : undefined
+        }
       />
     </section>
   );

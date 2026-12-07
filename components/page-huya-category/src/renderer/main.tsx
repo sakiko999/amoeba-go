@@ -1,8 +1,7 @@
-import { LiveCategoryPage } from "@demo/ui/live";
-import { mountPage } from "./mount";
+import { LiveCategoryPage, mountThemedPage } from "@demo/ui/live";
 
 import "./styles.css";
 
-mountPage(
+mountThemedPage(
   <LiveCategoryPage namespace="huya" title="虎牙直播分区" categoryKey="live:huya:categories" />,
 );

@@ -2,7 +2,7 @@
  * 订阅页宿主调用与事件监听层：封装 Subscriptions.*、Search.*、Player.Play 与 Tabs.*。
  */
 
-import { platformColor, platformName } from "platform-icons";
+import { platformName } from "platform-icons";
 
 export type LiveStatus = "live" | "offline" | "unknown" | "unsupported" | "";
 
@@ -197,17 +197,6 @@ export function socialEntryKey(entry: SocialEntry): string {
   return `${entry.entityKey}:${entry.item.id}`;
 }
 
-export function resolveAccent(namespace: string, isDark: boolean): string {
-  if (namespace === "douyin" && isDark) return "#fe2c55";
-  return platformColor(namespace);
-}
-
-export function chipAccents(namespace: string): { light: string; dark: string } {
-  const raw = platformColor(namespace);
-  if (namespace === "douyin") return { light: "#161823", dark: "#fe2c55" };
-  return { light: raw, dark: raw };
-}
-
 export function displayPlatform(namespace: string, label?: string): string {
   return platformName(namespace, label);
 }
@@ -322,24 +311,6 @@ export function formatTime(ts?: number): string {
     minute: "2-digit",
     second: "2-digit",
   });
-}
-
-export function formatRelativeTime(ms?: number): string {
-  if (ms === undefined || ms <= 0) return "";
-  const diff = Date.now() - ms;
-  const min = 60_000;
-  const hour = 60 * min;
-  const day = 24 * hour;
-  if (diff < min) return "刚刚";
-  if (diff < hour) return `${Math.max(1, Math.floor(diff / min))} 分钟前`;
-  if (diff < day) return `${Math.floor(diff / hour)} 小时前`;
-  if (diff < 2 * day) return "昨天";
-  if (diff < 30 * day) return `${Math.floor(diff / day)} 天前`;
-  const d = new Date(ms);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const dayNum = String(d.getDate()).padStart(2, "0");
-  return y === new Date().getFullYear() ? `${m}-${dayNum}` : `${y}-${m}-${dayNum}`;
 }
 
 export async function fetchSocialFeed(force = false, entityKeys?: string[]): Promise<SocialFeedResult> {

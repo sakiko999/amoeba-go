@@ -2,7 +2,6 @@
   "name": "mygo-host",
   "private": true,
   "workspaces": [
-    "web/chrome",
     "web/ui",
     "web/sdk",
     "web/page-vendor",
@@ -29,6 +28,7 @@
   ],
   "scripts": {
     "dev": "bun run scripts/build.ts dev",
+    "start": "bun run scripts/build.ts dev --release-data -- -anon=false",
     "build": "bun run scripts/build.ts build",
     "typecheck": "tsc --noEmit",
     "lint": "biome lint .",

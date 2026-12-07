@@ -62,19 +62,38 @@ export function EmptyState({
   title,
   description,
   action,
+  variant = "default",
   className,
 }: {
   icon?: ReactNode;
   title: string;
   description?: string;
   action?: ReactNode;
+  variant?: "default" | "compact";
   className?: string;
 }): ReactElement {
+  const isCompact = variant === "compact";
   return (
-    <Empty className={cn("border border-border/70 bg-card/40", className)}>
+    <Empty
+      className={cn(
+        isCompact
+          ? "gap-3 rounded-2xl border border-dashed border-border/80 bg-card/40 px-5 py-6 md:p-6"
+          : "border border-border/70 bg-card/40",
+        className,
+      )}
+    >
       <EmptyHeader>
-        {icon !== undefined && <EmptyMedia variant="icon">{icon}</EmptyMedia>}
-        <EmptyTitle className="text-base">{title}</EmptyTitle>
+        {icon !== undefined && (
+          <EmptyMedia
+            variant="icon"
+            className={isCompact ? "size-9 rounded-xl" : undefined}
+          >
+            {icon}
+          </EmptyMedia>
+        )}
+        <EmptyTitle className={isCompact ? "text-sm font-medium" : "text-base"}>
+          {title}
+        </EmptyTitle>
         {description !== undefined && description !== "" && (
           <EmptyDescription className="text-xs">{description}</EmptyDescription>
         )}
